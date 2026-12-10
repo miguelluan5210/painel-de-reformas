@@ -1,0 +1,1167 @@
+// ===== Tabela: BI_Etapas =====
+
+Status da etapa =
+VAR P = [% Dados preenchidos da etapa]
+VAR TemDados = CALCULATE(COUNTROWS('BI_PreenchimentoEtapas'), REMOVEFILTERS('dCalendario'), 'BI_PreenchimentoEtapas'[Tem_Dados] = TRUE()) > 0
+RETURN IF([Contexto univoco] <> 1, "-", SWITCH(TRUE(), NOT TemDados, "-", P > 0.70, "Concluído", "Em andamento"))
+
+% Dados preenchidos da etapa =
+VAR Reforma = SELECTEDVALUE('BI_Reforma'[Id_Reforma])
+VAR Etapa = SELECTEDVALUE('BI_Etapas'[Etapa])
+RETURN IF(ISBLANK(Reforma) || ISBLANK(Etapa), BLANK(),
+    CALCULATE(MAX('BI_PreenchimentoEtapas'[Percentual]),
+        REMOVEFILTERS('dCalendario'),
+        TREATAS({Reforma},'BI_PreenchimentoEtapas'[Id_Reforma]),
+        TREATAS({Etapa},'BI_PreenchimentoEtapas'[Etapa])))
+
+Cor de fundo da etapa =
+SWITCH([Status da etapa], "Concluído", "#E3F3ED", "Em andamento", "#FFF1D6", "#F4F6F9")
+
+Cor do texto da etapa =
+SWITCH([Status da etapa], "Concluído", "#11664F", "Em andamento", "#855308", "#627D98")
+
+// ===== Tabela: BI_Medidas =====
+
+Medicao selecionada =
+IF(HASONEVALUE('BI_Medicoes'[ID_Registro]),SELECTEDVALUE('BI_Medicoes'[Medicao]),BLANK())
+
+Alvo =
+SELECTEDVALUE('BI_Medicoes'[Alvo])
+
+Limite inferior =
+SELECTEDVALUE('BI_Medicoes'[Limite_Inferior])
+
+Limite superior =
+SELECTEDVALUE('BI_Medicoes'[Limite_Superior])
+
+Ocupacao exibida =
+VAR N=COUNTROWS('tbControleReforma') VAR T=SELECTEDVALUE('tbControleReforma'[Tag_Bacia]) VAR Q=COUNTROWS(FILTER(ALL('tbControleReforma'),NOT ISBLANK([Tag_Bacia]) && [Tag_Bacia]=T)) VAR EmAquecimento=COUNTROWS(FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Tag_Bacia] = T)) RETURN SWITCH(TRUE(),N=0,"Sem dados",N<>1,"Conflito de cadastro",ISBLANK(T),"Baia livre",Q<>1 || EmAquecimento>0,"Tag em conflito","Tag " & FORMAT(T,"0"))
+
+Reforma em foco =
+IF([Contexto univoco] = 1,
+    "Tag " & SELECTEDVALUE('BI_Reforma'[Tag_Bacia]) & "   |   Baia " & SELECTEDVALUE('BI_Baias'[Baia]) & "   |   Forno " & COALESCE(SELECTEDVALUE('BI_Reforma'[Forno]) & "", "-"),
+    "Selecione uma baia ocupada, sem conflito de cadastro")
+
+Etapas registradas =
+VAR K=SELECTEDVALUE('tbControleReforma'[Id_Reforma]) VAR T=SELECTEDVALUE('tbControleReforma'[Tag_Bacia]) VAR N=COUNTROWS('tbControleReforma') VAR Q=COUNTROWS(FILTER(ALL('tbControleReforma'),NOT ISBLANK([Tag_Bacia]) && [Tag_Bacia]=T)) VAR EmAquecimento=COUNTROWS(FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Tag_Bacia] = T)) RETURN IF(N<>1 || ISBLANK(K),BLANK(),IF(ISBLANK(T),0,IF(Q<>1 || EmAquecimento>0,BLANK(),COALESCE(LOOKUPVALUE('BI_Reforma'[Etapas_Registradas],'BI_Reforma'[Id_Reforma],K),0))))
+
+Etapas sem registro =
+VAR P = [% Etapas]
+RETURN
+    IF(ISBLANK(P), BLANK(), 1 - P)
+
+% Etapas =
+VAR BaiaAtual =
+    COALESCE(
+        SELECTEDVALUE('BI_Baias'[Baia]),
+        SELECTEDVALUE('tbControleReforma'[Baia])
+    )
+
+VAR Cadastro =
+    FILTER(
+        ALL('tbControleReforma'),
+        'tbControleReforma'[Baia] = BaiaAtual
+            && NOT ISBLANK('tbControleReforma'[Id_Reforma])
+    )
+
+VAR ReformaAtual =
+    MAXX(
+        Cadastro,
+        'tbControleReforma'[Id_Reforma]
+    )
+
+VAR RegistroAtual =
+    FILTER(
+        Cadastro,
+        'tbControleReforma'[Id_Reforma] = ReformaAtual
+    )
+
+VAR TagAtual =
+    MAXX(
+        RegistroAtual,
+        'tbControleReforma'[Tag_Bacia]
+    )
+
+VAR EmAquecimento =
+    COUNTROWS(
+        FILTER(
+            ALL('tbConsolidado'),
+            'tbConsolidado'[Id_Reforma] = ReformaAtual
+                && 'tbConsolidado'[Finalizado] = 0
+        )
+    )
+
+VAR ProgressoApp =
+    MAXX(
+        RegistroAtual,
+        'tbControleReforma'[BI_ProgressoApp]
+    )
+
+VAR Indicadores =
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[CheckListInicial_RF]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Concreto_Fundo]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Soleira]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Cabeceira]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Colocacao_Blocos]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Revestimento_Lateral]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Socagem_Juntas]) = 1, 1, 0) +
+    IF(MAXX(RegistroAtual, 'tbControleReforma'[Socagem_Rampas]) = 1, 1, 0)
+
+RETURN
+    IF(
+        ISBLANK(BaiaAtual)
+            || ISBLANK(ReformaAtual)
+            || ISBLANK(TagAtual)
+            || EmAquecimento > 0,
+        BLANK(),
+        COALESCE(
+            ProgressoApp,
+            DIVIDE(Indicadores, 8)
+        )
+    )
+
+Contexto univoco =
+VAR Baia = SELECTEDVALUE('BI_Baias'[Baia])
+VAR Cadastro = FILTER(ALL('tbControleReforma'), 'tbControleReforma'[Baia] = Baia)
+VAR IdAtual = MAXX(Cadastro, 'tbControleReforma'[Id_Reforma])
+VAR TagAtual = MAXX(Cadastro, 'tbControleReforma'[Tag_Bacia])
+VAR NTag = COUNTROWS(FILTER(ALL('tbControleReforma'), NOT ISBLANK('tbControleReforma'[Tag_Bacia]) && 'tbControleReforma'[Tag_Bacia] = TagAtual))
+VAR EmAquecimento = COUNTROWS(FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Tag_Bacia] = TagAtual))
+RETURN IF(
+    ISFILTERED('BI_Baias'[Baia]) && NOT ISBLANK(Baia) && COUNTROWS(Cadastro) = 1 &&
+    NOT ISBLANK(IdAtual) && NOT ISBLANK(TagAtual) && NTag = 1 && EmAquecimento = 0 &&
+    SELECTEDVALUE('BI_Reforma'[Id_Reforma]) = IdAtual &&
+    SELECTEDVALUE('BI_Reforma'[Tag_Bacia]) = FORMAT(TagAtual,"0"), 1, 0)
+
+Ocupacao aquecimento =
+VAR Baia = SELECTEDVALUE('BI_BaiasAquecimento'[Baia])
+VAR Ativos = FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Baia_Aquec] = Baia)
+VAR Ciclos = SUMMARIZE(Ativos, 'tbConsolidado'[Id_Reforma], 'tbConsolidado'[Tag_Bacia])
+VAR N = COUNTROWS(Ciclos)
+VAR IdAtual = MAXX(Ciclos, 'tbConsolidado'[Id_Reforma])
+VAR TagAtual = MAXX(Ciclos, 'tbConsolidado'[Tag_Bacia])
+VAR LocaisTag = SUMMARIZE(FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Tag_Bacia] = TagAtual), 'tbConsolidado'[Baia_Aquec], 'tbConsolidado'[Id_Reforma])
+VAR NoRevestimento = COUNTROWS(FILTER(ALL('tbControleReforma'), NOT ISBLANK('tbControleReforma'[Tag_Bacia]) && 'tbControleReforma'[Tag_Bacia] = TagAtual))
+RETURN SWITCH(TRUE(), ISBLANK(Baia), BLANK(), N = 0, "Baia livre", N <> 1, "Conflito de ocupação", ISBLANK(IdAtual) || ISBLANK(TagAtual), "Cadastro incompleto", COUNTROWS(LocaisTag) <> 1 || NoRevestimento > 0, "Conflito de localização", "Tag " & FORMAT(TagAtual,"0"))
+
+Contexto aquecimento =
+VAR Baia = SELECTEDVALUE('BI_BaiasAquecimento'[Baia])
+VAR Ativos = FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Baia_Aquec] = Baia)
+VAR Ciclos = SUMMARIZE(Ativos, 'tbConsolidado'[Id_Reforma], 'tbConsolidado'[Tag_Bacia])
+VAR N = COUNTROWS(Ciclos)
+VAR IdAtual = MAXX(Ciclos, 'tbConsolidado'[Id_Reforma])
+VAR TagAtual = MAXX(Ciclos, 'tbConsolidado'[Tag_Bacia])
+VAR LocaisTag = SUMMARIZE(FILTER(ALL('tbConsolidado'), NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Tag_Bacia] = TagAtual), 'tbConsolidado'[Baia_Aquec], 'tbConsolidado'[Id_Reforma])
+VAR NoRevestimento = COUNTROWS(FILTER(ALL('tbControleReforma'), NOT ISBLANK('tbControleReforma'[Tag_Bacia]) && 'tbControleReforma'[Tag_Bacia] = TagAtual))
+RETURN IF(ISFILTERED('BI_BaiasAquecimento'[Baia]) && NOT ISBLANK(Baia) && N = 1 && NOT ISBLANK(IdAtual) && NOT ISBLANK(TagAtual) && COUNTROWS(LocaisTag) = 1 && NoRevestimento = 0 && SELECTEDVALUE('BI_Reforma'[Id_Reforma]) = IdAtual && SELECTEDVALUE('BI_Reforma'[Tag_Bacia]) = FORMAT(TagAtual,"0"),1,0)
+
+Aquecimento em foco =
+IF([Contexto aquecimento] = 1, "Tag " & SELECTEDVALUE('BI_Reforma'[Tag_Bacia]) & "   |   Baia de aquecimento " & SELECTEDVALUE('BI_BaiasAquecimento'[Baia]), "Selecione uma baia de aquecimento ocupada, sem conflito de cadastro")
+
+% Etapas revestimento =
+VAR BaiaAtual = SELECTEDVALUE('BI_Baias'[Baia])
+VAR Cadastro = FILTER(ALL('tbControleReforma'), 'tbControleReforma'[Baia] = BaiaAtual)
+VAR ReformaAtual = MAXX(Cadastro,'tbControleReforma'[Id_Reforma])
+VAR TagAtual = MAXX(Cadastro,'tbControleReforma'[Tag_Bacia])
+VAR NTag = COUNTROWS(FILTER(ALL('tbControleReforma'),
+    NOT ISBLANK('tbControleReforma'[Tag_Bacia]) && 'tbControleReforma'[Tag_Bacia] = TagAtual))
+VAR EmAquecimento = COUNTROWS(FILTER(ALL('tbConsolidado'),
+    NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] = 0 && 'tbConsolidado'[Tag_Bacia] = TagAtual))
+VAR ProgressoApp = MAXX(Cadastro,'tbControleReforma'[BI_ProgressoApp])
+VAR Indicadores = IF(MAXX(Cadastro,'tbControleReforma'[CheckListInicial_RF]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Concreto_Fundo]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Soleira]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Cabeceira]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Colocacao_Blocos]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Revestimento_Lateral]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Socagem_Juntas]) = 1, 1, 0) +
+            IF(MAXX(Cadastro,'tbControleReforma'[Socagem_Rampas]) = 1, 1, 0)
+RETURN IF(ISBLANK(BaiaAtual) || COUNTROWS(Cadastro) <> 1 || ISBLANK(ReformaAtual)
+    || ISBLANK(TagAtual) || NTag <> 1 || EmAquecimento > 0,
+    BLANK(), COALESCE(ProgressoApp, DIVIDE(Indicadores,8)))
+
+Aviso de dados das etapas =
+VAR Reforma = SELECTEDVALUE('BI_Reforma'[Id_Reforma])
+VAR Baia = SELECTEDVALUE('BI_Baias'[Baia])
+VAR Cadastro = FILTER(ALL('tbControleReforma'),
+    'tbControleReforma'[Baia] = Baia && 'tbControleReforma'[Id_Reforma] = Reforma)
+VAR EtapasMarcadas = UNION(ROW("EtapaNome", "Checklist Inicial", "Marcada", MAXX(Cadastro,'tbControleReforma'[CheckListInicial_RF])),
+    ROW("EtapaNome", "Concreto de Fundo", "Marcada", MAXX(Cadastro,'tbControleReforma'[Concreto_Fundo])),
+    ROW("EtapaNome", "Soleira", "Marcada", MAXX(Cadastro,'tbControleReforma'[Soleira])),
+    ROW("EtapaNome", "Cabeceira", "Marcada", MAXX(Cadastro,'tbControleReforma'[Cabeceira])),
+    ROW("EtapaNome", "Colocação de Blocos", "Marcada", MAXX(Cadastro,'tbControleReforma'[Colocacao_Blocos])),
+    ROW("EtapaNome", "Revestimento Lateral", "Marcada", MAXX(Cadastro,'tbControleReforma'[Revestimento_Lateral])),
+    ROW("EtapaNome", "Socagem Juntas", "Marcada", MAXX(Cadastro,'tbControleReforma'[Socagem_Juntas])),
+    ROW("EtapaNome", "Socagem Rampas", "Marcada", MAXX(Cadastro,'tbControleReforma'[Socagem_Rampas])))
+VAR SemDados = FILTER(EtapasMarcadas,
+    VAR Nome = [EtapaNome]
+    RETURN [Marcada] = 1 && COUNTROWS(FILTER(ALL('BI_PreenchimentoEtapas'),
+        'BI_PreenchimentoEtapas'[Id_Reforma] = Reforma && 'BI_PreenchimentoEtapas'[Etapa] = Nome
+        && 'BI_PreenchimentoEtapas'[Tem_Dados] = TRUE())) = 0)
+VAR AvisoProgresso = IF(COUNTROWS(FILTER(Cadastro, 'tbControleReforma'[BI_ProgressoAppInvalido] = TRUE())) > 0,
+    "Progresso do app inválido; percentual calculado pelos indicadores. ", "")
+VAR AvisoDetalhes = IF(ISEMPTY(SemDados), "", "App indica dados, mas faltam detalhes registrados: " & CONCATENATEX(SemDados,[EtapaNome], ", "))
+VAR Aviso = AvisoProgresso & AvisoDetalhes
+VAR Resultado = IF([Contexto univoco] <> 1 || Aviso = "-", BLANK(), Aviso)
+RETURN IF(ISBLANK(Resultado) || Resultado = "", "-", Resultado)
+
+Última atualização dos dados =
+VAR DataUTC = MAX('BI_Atualizacao'[Atualizado_Em_UTC])
+RETURN IF(ISBLANK(DataUTC), "Dados ainda não atualizados", "Dados atualizados: " & FORMAT(DataUTC - TIME(3,0,0),"dd/MM/yyyy HH:mm") & " (UTC-3)")
+
+RF Em revestimento =
+COALESCE(CALCULATE(DISTINCTCOUNT('tbControleReforma'[Id_Reforma]), REMOVEFILTERS('dCalendario'), FILTER('tbControleReforma', NOT ISBLANK([Tag_Bacia]) && NOT ISBLANK([Id_Reforma]))),0)
+
+RF Em aquecimento =
+COALESCE(CALCULATE(DISTINCTCOUNT('tbConsolidado'[Id_Reforma]), REMOVEFILTERS('dCalendario'), NOT ISBLANK('tbConsolidado'[Finalizado]), 'tbConsolidado'[Finalizado] == 0, NOT ISBLANK('tbConsolidado'[Tag_Bacia])),0)
+
+RF Registro aquecimento ativo =
+IF(COUNTROWS(FILTER('tbConsolidado',NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] == 0 && NOT ISBLANK('tbConsolidado'[Tag_Bacia])))>0,1,0)
+
+RF Finalizadas no período =
+COALESCE(CALCULATE(DISTINCTCOUNT('tbConsolidado'[Id_Reforma]), 'tbConsolidado'[Finalizado] == 1, NOT ISBLANK('tbConsolidado'[Dt_Carregamento_Forno]), CROSSFILTER('tbConsolidado'[Dt_Carregamento_Aquec],'dCalendario'[Data],NONE), USERELATIONSHIP('tbConsolidado'[Dt_Carregamento_Forno],'dCalendario'[Data])),0)
+
+RF Baias ocupadas =
+COALESCE(CALCULATE(DISTINCTCOUNT('tbControleReforma'[Baia]), REMOVEFILTERS('dCalendario'), FILTER('tbControleReforma',NOT ISBLANK([Tag_Bacia]))),0)
+
+RF Baias livres =
+VAR Todas=COUNTROWS(ALL('BI_Baias'[Baia])) RETURN MAX(0,Todas-[RF Baias ocupadas])
+
+RF Ciclo ativo =
+VAR K=SELECTEDVALUE('BI_Reforma'[Id_Reforma]) VAR EmControle=SELECTEDVALUE('BI_Reforma'[No_controle_atual])="Sim"
+VAR EmAquecimento=CALCULATE(COUNTROWS('tbConsolidado'),REMOVEFILTERS('dCalendario'),FILTER('tbConsolidado',NOT ISBLANK('tbConsolidado'[Finalizado]) && 'tbConsolidado'[Finalizado] == 0 && NOT ISBLANK('tbConsolidado'[Tag_Bacia])))>0
+RETURN IF(NOT ISBLANK(K) && (EmControle || EmAquecimento),1,0)
+
+RF Avanço por registros =
+DIVIDE(SELECTEDVALUE('BI_Reforma'[Etapas_Registradas]),8)
+
+RF Preenchimento dos campos =
+AVERAGE('BI_PreenchimentoEtapas'[Percentual])
+
+RF Leituras na faixa =
+VAR Avaliaveis=FILTER('BI_Medicoes',NOT ISBLANK([Medicao]) && (NOT ISBLANK([Limite_Inferior])||NOT ISBLANK([Limite_Superior])))
+RETURN DIVIDE(COUNTROWS(FILTER(Avaliaveis,[Situacao]="Na faixa")),COUNTROWS(Avaliaveis))
+
+RF Leituras fora da faixa =
+COUNTROWS(FILTER('BI_Medicoes',[Situacao]="Fora da faixa"))
+
+RF Leituras atuais na faixa =
+IF([Contexto univoco]=1,CALCULATE([RF Leituras na faixa],'BI_Registros'[BI_UltimoRegistro]="Sim"),BLANK())
+
+RF Total de lançamentos =
+COUNTROWS('BI_Registros')
+
+RF Temperatura E_D =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[E_D]),BLANK())
+
+RF Temperatura E_E =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[E_E]),BLANK())
+
+RF Temperatura I_D =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[I_D]),BLANK())
+
+RF Temperatura I_E =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[I_E]),BLANK())
+
+RF Temperatura C_B =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[C_B]),BLANK())
+
+RF Temperatura C_A =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[C_A]),BLANK())
+
+RF Temperatura INT =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[INT]),BLANK())
+
+RF Temperatura EXT =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[EXT]),BLANK())
+
+RF Temperatura Tampa =
+IF(HASONEVALUE('tbAquecimento'[ID]),SELECTEDVALUE('tbAquecimento'[Tampa]),BLANK())
+
+RF Registros sem horário válido =
+COUNTROWS(FILTER('tbAquecimento',ISBLANK([BI_DataHoraMedicao])))
+
+RF Leituras no mesmo instante =
+VAR N=COUNTROWS(FILTER('tbAquecimento',NOT ISBLANK([BI_DataHoraMedicao]))) VAR U=COUNTROWS(SUMMARIZE(FILTER('tbAquecimento',NOT ISBLANK([BI_DataHoraMedicao])),'tbAquecimento'[Id_Reforma],'tbAquecimento'[Tipo_Medicao],'tbAquecimento'[BI_DataHoraMedicao])) RETURN MAX(0,N-U)
+
+RF Aviso térmico =
+VAR H=[RF Registros sem horário válido] VAR D=[RF Leituras no mesmo instante]
+RETURN IF(H+D=0,"Curva por data e hora informadas · leituras individuais", FORMAT(H,"0") & " registro(s) sem horário válido; " & FORMAT(D,"0") & " repetição(ões) de instante. Consulte a tabela integral abaixo.")
+
+RF Avisos de cadastro =
+VAR C=FILTER(ALL('tbControleReforma'),NOT ISBLANK([Tag_Bacia]))
+VAR Tags=SUMMARIZE(C,'tbControleReforma'[Tag_Bacia])
+VAR Duplicadas=COUNTROWS(FILTER(Tags,VAR TagAtual=[Tag_Bacia] RETURN COUNTROWS(FILTER(C,[Tag_Bacia]=TagAtual))>1))
+VAR Incompletos=COUNTROWS(FILTER(C,ISBLANK([Id_Reforma])||ISBLANK([Baia])))
+VAR A=FILTER(ALL('tbConsolidado'),NOT ISBLANK([Finalizado]) && [Finalizado] == 0 && NOT ISBLANK([Tag_Bacia]))
+VAR Sobrepostas=COUNTROWS(FILTER(Tags,VAR TagAtual=[Tag_Bacia] RETURN COUNTROWS(FILTER(A,[Tag_Bacia]=TagAtual))>0))
+VAR BaiasAq=SUMMARIZE(A,'tbConsolidado'[Baia_Aquec])
+VAR ConflitosAq=COUNTROWS(FILTER(BaiasAq,VAR B=[Baia_Aquec] RETURN COUNTROWS(SUMMARIZE(FILTER(A,[Baia_Aquec]=B),'tbConsolidado'[Id_Reforma],'tbConsolidado'[Tag_Bacia]))>1))
+RETURN Duplicadas+Incompletos+Sobrepostas+ConflitosAq
+
+RF Resumo de atenção =
+VAR N=[RF Avisos de cadastro]
+RETURN IF(N=0,"Sem conflitos de cadastro detectados pelas regras do painel. Consulte Qualidade dos dados para conferir materiais e horários.",FORMAT(N,"0") & " ocorrência(s) de cadastro requerem conferência. Abra Qualidade dos dados antes de interpretar a ocupação.")
+
+RF Divergências de materiais =
+COUNTROWS(FILTER('BI_ConferenciaMateriais',[Conferencia] IN {"Divergência","Consolidado não informado"}))
+
+Resumo da reforma =
+VAR Baia = SELECTEDVALUE('BI_Baias'[Baia])
+VAR Cadastro = FILTER(ALL('tbControleReforma'), 'tbControleReforma'[Baia] = Baia)
+VAR Reforma = MAXX(Cadastro, 'tbControleReforma'[Id_Reforma])
+VAR N = MAXX(FILTER(ALL('BI_Reforma'), 'BI_Reforma'[Id_Reforma] = Reforma), 'BI_Reforma'[Etapas_Registradas])
+RETURN IF([Contexto univoco] <> 1 || ISBLANK(N), "-", FORMAT(N,"0") & " de 8 etapas registradas")
+
+Reforma =
+CALCULATE(COUNT('tbReforma'[Forno]),'tbReforma'[Status]="Concluido")
+
+Anel Monlítico =
+CALCULATE(COUNT('tbAnel'[Forno]),'tbAnel'[Status]="Concluido")
+
+Raspagem =
+CALCULATE(COUNT('tbRaspagem'[Forno]),'tbRaspagem'[Status]="Concluido")
+
+Remendo =
+CALCULATE(COUNT('tbRemendo'[Forno]),'tbRemendo'[Status]="Concluido")
+
+Bacinela =
+CALCULATE(COUNT('tbReforma'[Forno]),'tbReforma'[Anodo]="Bacinela")
+
+Fornos_Desligados =
+CALCULATE(COUNT('Grupos'[Forno]),'Grupos'[Desligado]="Desligado")
+
+Desligados_Tempo =
+VAR Dias = CALCULATETABLE(VALUES('tbStatusFornos'[Data registrada]),REMOVEFILTERS('tbStatusFornos'[Ligado]),REMOVEFILTERS('tbStatusFornos'[desl]))
+RETURN AVERAGEX(Dias, COALESCE(CALCULATE(DISTINCTCOUNTNOBLANK('tbStatusFornos'[BI_FornoChave]),REMOVEFILTERS('tbStatusFornos'[desl]),'tbStatusFornos'[Ligado]=0),0))
+
+real_prog =
+VAR Ano = YEAR(TODAY())
+VAR Inicio = DATE(Ano,1,1)
+VAR Fim = EOMONTH(TODAY(),-1)
+RETURN IF(Fim<Inicio,BLANK(),CALCULATE([Painel Atingimento da programação],REMOVEFILTERS('dCalendario_Painel'),DATESBETWEEN('dCalendario_Painel'[Date],Inicio,Fim)))
+
+destino =
+1
+
+RF Iniciadas no período =
+VAR Datas = VALUES('dCalendario'[Data])
+RETURN COALESCE(COUNTROWS(FILTER('BI_Reforma', VAR D = 'BI_Reforma'[Inicio_registrado] RETURN NOT ISBLANK(D) && DATE(YEAR(D),MONTH(D),DAY(D)) IN Datas)),0)
+
+RF Tempo médio registrado =
+VAR Datas = VALUES('dCalendario'[Data])
+RETURN AVERAGEX(FILTER('BI_Reforma', VAR D = 'BI_Reforma'[Conclusao_registrada] RETURN NOT ISBLANK(D) && DATE(YEAR(D),MONTH(D),DAY(D)) IN Datas && NOT ISBLANK('BI_Reforma'[Duracao_registrada_dias])), 'BI_Reforma'[Duracao_registrada_dias])
+
+RF Ciclos com datas inválidas =
+COUNTROWS(FILTER('BI_Reforma', NOT ISBLANK('BI_Reforma'[Conclusao_registrada]) && (ISBLANK('BI_Reforma'[Inicio_registrado]) || 'BI_Reforma'[Conclusao_registrada] < 'BI_Reforma'[Inicio_registrado])))
+
+RF Janela de registros da etapa =
+VAR Inicio = MIN('BI_Registros'[Data])
+VAR Fim = MAX('BI_Registros'[Data])
+RETURN IF(DISTINCTCOUNT('BI_Registros'[Id_Reforma]) = 1 && NOT ISBLANK(Inicio) && NOT ISBLANK(Fim), Fim - Inicio, BLANK())
+
+RF Forno da baia =
+VAR Baia = SELECTEDVALUE('BI_Baias'[Baia])
+VAR Cadastro = FILTER(ALL('tbControleReforma'), 'tbControleReforma'[Baia] = Baia)
+VAR Forno = MAXX(Cadastro, 'tbControleReforma'[Forno])
+RETURN IF(ISBLANK([% Etapas]), "-", "Forno " & IF(ISBLANK(Forno), "-", FORMAT(Forno,"0")))
+
+RF Etapa da baia =
+VAR Baia = SELECTEDVALUE('BI_Baias'[Baia])
+VAR K = MAXX(FILTER(ALL('tbControleReforma'), 'tbControleReforma'[Baia] = Baia),'tbControleReforma'[Id_Reforma])
+VAR Linhas = FILTER(ALL('BI_PreenchimentoEtapas'), 'BI_PreenchimentoEtapas'[Id_Reforma] = K && 'BI_PreenchimentoEtapas'[Tem_Dados] = TRUE())
+VAR Etapas = FILTER(ALL('BI_Etapas'), 'BI_Etapas'[Etapa] IN SELECTCOLUMNS(Linhas,"EtapaNome",'BI_PreenchimentoEtapas'[Etapa]))
+VAR Ultima = TOPN(1,Etapas,'BI_Etapas'[Ordem],DESC)
+RETURN IF(ISBLANK([% Etapas]), "-", IF(ISEMPTY(Ultima), "Sem etapa registrada", MAXX(Ultima,'BI_Etapas'[Etapa])))
+
+Painel Reformas em andamento =
+COALESCE(CALCULATE(COUNTROWS('tbReforma'), REMOVEFILTERS('dCalendario_Painel'), 'tbReforma'[Status] = "Andamento"),0)
+
+Painel Anéis em andamento =
+COALESCE(CALCULATE(COUNTROWS('tbAnel'), REMOVEFILTERS('dCalendario_Painel'), 'tbAnel'[Status] = "Andamento"),0)
+
+Painel Raspagens em andamento =
+COALESCE(CALCULATE(COUNTROWS('tbRaspagem'), REMOVEFILTERS('dCalendario_Painel'), 'tbRaspagem'[Status] = "Andamento"),0)
+
+Painel Remendos em andamento =
+COALESCE(CALCULATE(COUNTROWS('tbRemendo'), REMOVEFILTERS('dCalendario_Painel'), 'tbRemendo'[Status] = "Andamento"),0)
+
+Painel Forno em foco =
+VAR F = COALESCE(SELECTEDVALUE('Grupos'[Forno]), SELECTEDVALUE('tbRevestimentos'[Forno]), SELECTEDVALUE('Consolidado'[Cd_Forno]))
+VAR S = COALESCE(SELECTEDVALUE('Grupos'[Sala]), SELECTEDVALUE('tbRevestimentos'[Sala_Forno]), SELECTEDVALUE('Consolidado'[Sala]))
+RETURN IF(ISBLANK(F), "Todos os fornos · use os filtros para detalhar", "Forno " & FORMAT(F,"0") & "   |   " & COALESCE(S,"Sala não informada"))
+
+Painel Reformas aguardando validação =
+COALESCE(CALCULATE(COUNTROWS('tbReforma'),REMOVEFILTERS('dCalendario_Painel'),'tbReforma'[Status]="App Valida"),0)
+
+Painel Programação do ano disponível =
+VAR N = CALCULATE(COUNTROWS('ProgramacaoAnual'),REMOVEFILTERS('dCalendario_Painel'),FILTER(ALL('ProgramacaoAnual'),YEAR('ProgramacaoAnual'[Data]) = YEAR(TODAY()))) RETURN IF(N>0,"Disponível","Sem programação para " & FORMAT(TODAY(),"yyyy"))
+
+Painel Registros sem revestimento =
+COUNTROWS(FILTER('tbReforma',ISBLANK(RELATED('tbRevestimentos'[Id]))))
+
+RF Tempo mediano registrado =
+VAR Datas = VALUES('dCalendario'[Data])
+RETURN MEDIANX(FILTER('BI_Reforma', VAR D = 'BI_Reforma'[Conclusao_registrada] RETURN NOT ISBLANK(D) && DATE(YEAR(D),MONTH(D),DAY(D)) IN Datas && NOT ISBLANK('BI_Reforma'[Duracao_registrada_dias])), 'BI_Reforma'[Duracao_registrada_dias])
+
+RF Ciclos com duração no período =
+VAR Datas = VALUES('dCalendario'[Data])
+RETURN COUNTROWS(FILTER('BI_Reforma', VAR D = 'BI_Reforma'[Conclusao_registrada] RETURN NOT ISBLANK(D) && DATE(YEAR(D),MONTH(D),DAY(D)) IN Datas && NOT ISBLANK('BI_Reforma'[Duracao_registrada_dias])))
+
+RF Ciclo concluído no período =
+VAR D = SELECTEDVALUE('BI_Reforma'[Conclusao_registrada])
+RETURN IF(NOT ISBLANK(D) && DATE(YEAR(D),MONTH(D),DAY(D)) IN VALUES('dCalendario'[Data]), 1, 0)
+
+RF Leituras avaliadas =
+COUNTROWS(FILTER('BI_Medicoes', NOT ISBLANK('BI_Medicoes'[Medicao]) && (NOT ISBLANK('BI_Medicoes'[Limite_Inferior]) || NOT ISBLANK('BI_Medicoes'[Limite_Superior]))))
+
+RF Percentual fora da faixa =
+DIVIDE([RF Leituras fora da faixa], [RF Leituras avaliadas])
+
+Painel Fornos desligados no dia =
+CALCULATE(DISTINCTCOUNTNOBLANK('tbStatusFornos'[BI_FornoChave]), REMOVEFILTERS('tbStatusFornos'[desl]), 'tbStatusFornos'[Ligado] = 0)
+
+Painel Programação mensal =
+IF(NOT ISFILTERED('Grupos'[Forno]) && NOT ISFILTERED('Grupos'[Sala]), AVERAGE('ProgramacaoAnual'[Qtd]))
+
+Painel Programação no período =
+VAR Meses = VALUES('dCalendario_Painel'[AnoMes])
+VAR Informados = COUNTX(Meses, CALCULATE([Painel Programação mensal]))
+RETURN IF(Informados=0,BLANK(),SUMX(Meses,CALCULATE([Painel Programação mensal])))
+
+Painel Meses sem programação =
+IF(NOT ISFILTERED('Grupos'[Forno]) && NOT ISFILTERED('Grupos'[Sala]), COUNTROWS(FILTER(VALUES('dCalendario_Painel'[AnoMes]), ISBLANK(CALCULATE([Painel Programação mensal])))))
+
+Painel Situação da programação =
+VAR N = [Painel Meses sem programação]
+RETURN IF(ISFILTERED('Grupos'[Forno]) || ISFILTERED('Grupos'[Sala]),"Programação do setor: limpe Forno e Sala para comparar.", IF(ISBLANK([Painel Programação no período]),"Sem programação no período", IF(N>0,FORMAT(N,"0") & " mês(es) sem programação", "Programação informada para todos os meses")))
+
+Painel Atingimento da programação =
+IF([Painel Meses sem programação]=0,DIVIDE([Reforma],[Painel Programação no período]))
+
+Painel Média vida desligados =
+AVERAGE('tbRevestimentos'[VidaDesligMateriais])
+
+Painel Mediana vida desligados =
+MEDIAN('tbRevestimentos'[VidaDesligMateriais])
+
+Painel Mínimo vida desligados =
+MIN('tbRevestimentos'[VidaDesligMateriais])
+
+Painel Máximo vida desligados =
+MAX('tbRevestimentos'[VidaDesligMateriais])
+
+Painel Média vida ligados =
+AVERAGE('tbRevestimentos'[Vida atual dos materiais])
+
+Painel Mediana vida ligados =
+MEDIAN('tbRevestimentos'[Vida atual dos materiais])
+
+Painel Mínimo vida ligados =
+MIN('tbRevestimentos'[Vida atual dos materiais])
+
+Painel Máximo vida ligados =
+MAX('tbRevestimentos'[Vida atual dos materiais])
+
+RF Lançamentos por etapa =
+VAR Checklists =
+    CALCULATE(
+        DISTINCTCOUNTNOBLANK('BI_Registros'[Id_Reforma]),
+        KEEPFILTERS('BI_Registros'[Etapa] = "Checklist Inicial")
+    )
+VAR OutrasEtapas =
+    CALCULATE(
+        [RF Total de lançamentos],
+        KEEPFILTERS('BI_Registros'[Etapa] <> "Checklist Inicial")
+    )
+RETURN
+    Checklists + OutrasEtapas
+
+AN Início 12m =
+EOMONTH(TODAY(), -13) + 1
+
+AN Fim 12m =
+EOMONTH(TODAY(), -1)
+
+AN Janela 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    FORMAT(Ini, "mmm/yy") & " a " & FORMAT(Fim, "mmm/yy")
+
+AN Janela 24m =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -1)
+RETURN
+    FORMAT(Ini, "mmm/yy") & " a " & FORMAT(Fim, "mmm/yy")
+
+AN Vazamentos =
+CALCULATE(
+    COUNTROWS('tbVazamentos'),
+    KEEPFILTERS('tbVazamentos'[Ds_Ocorrencia] = "Vazou")
+)
+
+AN Infiltrações =
+CALCULATE(
+    COUNTROWS('tbVazamentos'),
+    KEEPFILTERS('tbVazamentos'[Ds_Ocorrencia] = "Infiltrou")
+)
+
+AN Ocorrências de falha =
+CALCULATE(
+    COUNTROWS('tbVazamentos'),
+    KEEPFILTERS('tbVazamentos'[Ds_Ocorrencia] IN {"Vazou", "Infiltrou"})
+)
+
+AN Vida média no vazamento =
+CALCULATE(
+    AVERAGE('tbVazamentos'[Qt_Vida]),
+    KEEPFILTERS('tbVazamentos'[Ds_Ocorrencia] = "Vazou"),
+    KEEPFILTERS('tbVazamentos'[Qt_Vida] > 0)
+)
+
+AN Vazamentos com vida informada =
+CALCULATE(
+    [AN Vazamentos],
+    KEEPFILTERS('tbVazamentos'[Qt_Vida] > 0)
+)
+
+AN Vazamentos precoces =
+CALCULATE(
+    [AN Vazamentos],
+    KEEPFILTERS('tbVazamentos'[Qt_Vida] > 0 && 'tbVazamentos'[Qt_Vida] <= 2000)
+)
+
+AN % vazamentos precoces =
+DIVIDE([AN Vazamentos precoces], [AN Vazamentos com vida informada])
+
+AN Fornos com falha repetida =
+COALESCE(
+    COUNTROWS(
+        FILTER(
+            VALUES('tbVazamentos'[Cd_Forno]),
+            [AN Ocorrências de falha] >= 2
+        )
+    ),
+    0
+)
+
+AN % acumulado dos motivos =
+VAR Atual = [AN Vazamentos]
+VAR Categorias =
+    ADDCOLUMNS(
+        ALLSELECTED('tbVazamentos'[Ds_Motivo_Vazamento]),
+        "@n", [AN Vazamentos]
+    )
+VAR Total = SUMX(Categorias, [@n])
+VAR Acumulado = SUMX(FILTER(Categorias, [@n] >= Atual), [@n])
+RETURN
+    IF(
+        ISBLANK(Atual) || NOT HASONEVALUE('tbVazamentos'[Ds_Motivo_Vazamento]),
+        BLANK(),
+        DIVIDE(Acumulado, Total)
+    )
+
+AN Vazamentos 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    COALESCE(
+        CALCULATE(
+            [AN Vazamentos],
+            REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+            DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+        ),
+        0
+    )
+
+AN Vazamentos 12m anteriores =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -13)
+RETURN
+    COALESCE(
+        CALCULATE(
+            [AN Vazamentos],
+            REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+            DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+        ),
+        0
+    )
+
+AN Var vazamentos 12m =
+VAR A = [AN Vazamentos 12m]
+VAR B = [AN Vazamentos 12m anteriores]
+RETURN
+    IF(ISBLANK(B) || B = 0, BLANK(), DIVIDE(A - B, B))
+
+AN Comparação vazamentos 12m =
+VAR V = [AN Var vazamentos 12m]
+VAR B = [AN Vazamentos 12m anteriores]
+RETURN
+    IF(
+        ISBLANK(V),
+        "Sem vazamentos nos 12 meses anteriores para comparar",
+        IF(V > 0, "▲ ", IF(V < 0, "▼ ", "= ")) & FORMAT(ABS(V), "0%") & " vs 12 meses anteriores (" & FORMAT(B, "0") & ")"
+    )
+
+AN Cor comparação vazamentos =
+VAR V = [AN Var vazamentos 12m]
+RETURN
+    SWITCH(TRUE(), ISBLANK(V), "#5F6680", V > 0, "#A3241A", V < 0, "#1A7A43", "#5F6680")
+
+AN Vazamentos 12m por categoria =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    CALCULATE(
+        [AN Vazamentos],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+    )
+
+AN % acumulado dos motivos 12m =
+VAR Atual = [AN Vazamentos 12m por categoria]
+VAR Categorias =
+    ADDCOLUMNS(
+        ALLSELECTED('tbVazamentos'[Ds_Motivo_Vazamento]),
+        "@n", [AN Vazamentos 12m por categoria]
+    )
+VAR Total = SUMX(Categorias, [@n])
+VAR Acumulado = SUMX(FILTER(Categorias, [@n] >= Atual), [@n])
+RETURN
+    IF(
+        ISBLANK(Atual) || NOT HASONEVALUE('tbVazamentos'[Ds_Motivo_Vazamento]),
+        BLANK(),
+        DIVIDE(Acumulado, Total)
+    )
+
+AN Vazamentos por mês (24m) =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -1)
+VAR MesIni = MIN('dCalendario_Painel'[Date])
+VAR MesFim = MAX('dCalendario_Painel'[Date])
+RETURN
+    IF(MesIni >= Ini && MesFim <= Fim, COALESCE([AN Vazamentos], 0))
+
+AN Média móvel 3m dos vazamentos =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -1)
+VAR MesIni = MIN('dCalendario_Painel'[Date])
+VAR MesFim = MAX('dCalendario_Painel'[Date])
+VAR Tres =
+    CALCULATE(
+        [AN Vazamentos],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        DATESBETWEEN('dCalendario_Painel'[Date], EOMONTH(MesFim, -3) + 1, MesFim)
+    )
+RETURN
+    IF(MesIni >= Ini && MesFim <= Fim, DIVIDE(COALESCE(Tres, 0), 3))
+
+AN Vazamentos 24m por categoria =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -1)
+VAR MesIni = MIN('dCalendario_Painel'[Date])
+VAR MesFim = MAX('dCalendario_Painel'[Date])
+RETURN
+    IF(MesIni >= Ini && MesFim <= Fim, [AN Vazamentos])
+
+AN Reformas 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    COALESCE(
+        CALCULATE(
+            [Reforma],
+            REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+            DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+        ),
+        0
+    )
+
+AN Reformas 12m anteriores =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -13)
+RETURN
+    COALESCE(
+        CALCULATE(
+            [Reforma],
+            REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+            DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+        ),
+        0
+    )
+
+AN Var reformas 12m =
+VAR A = [AN Reformas 12m]
+VAR B = [AN Reformas 12m anteriores]
+RETURN
+    IF(ISBLANK(B) || B = 0, BLANK(), DIVIDE(A - B, B))
+
+AN Comparação reformas 12m =
+VAR V = [AN Var reformas 12m]
+VAR B = [AN Reformas 12m anteriores]
+RETURN
+    IF(
+        ISBLANK(V),
+        "Sem reformas nos 12 meses anteriores para comparar",
+        IF(V > 0, "▲ ", IF(V < 0, "▼ ", "= ")) & FORMAT(ABS(V), "0%") & " vs 12 meses anteriores (" & FORMAT(B, "0") & ")"
+    )
+
+AN Programação 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    CALCULATE(
+        [Painel Programação no período],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+    )
+
+AN Atingimento 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    CALCULATE(
+        [Painel Atingimento da programação],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+    )
+
+AN Texto atingimento 12m =
+VAR A = [AN Atingimento 12m]
+VAR P = [AN Programação 12m]
+RETURN
+    SWITCH(
+        TRUE(),
+        ISFILTERED('Grupos'[Forno]) || ISFILTERED('Grupos'[Sala]), "Programação é do setor: limpe sala e forno para comparar",
+        NOT ISBLANK(A), FORMAT(A, "0%") & " da programação (" & FORMAT(P, "0") & " previstas)",
+        ISBLANK(P), "Sem programação cadastrada na janela",
+        "Programação incompleta na janela: atingimento não calculado"
+    )
+
+AN Cor atingimento 12m =
+VAR A = [AN Atingimento 12m]
+RETURN
+    SWITCH(TRUE(), ISBLANK(A), "#5F6680", A >= 1, "#1A7A43", "#9A5B00")
+
+AN Reformas por mês (24m) =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -1)
+VAR MesIni = MIN('dCalendario_Painel'[Date])
+VAR MesFim = MAX('dCalendario_Painel'[Date])
+RETURN
+    IF(MesIni >= Ini && MesFim <= Fim, COALESCE([Reforma], 0))
+
+AN Programação por mês (24m) =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -1)
+VAR MesIni = MIN('dCalendario_Painel'[Date])
+VAR MesFim = MAX('dCalendario_Painel'[Date])
+RETURN
+    IF(MesIni >= Ini && MesFim <= Fim, [Painel Programação mensal])
+
+AN Vida no desligamento 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    CALCULATE(
+        AVERAGE('tbReforma'[VidaDesl]),
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        KEEPFILTERS('tbReforma'[Data_Deslig] >= Ini && 'tbReforma'[Data_Deslig] < Fim + 1),
+        KEEPFILTERS('tbReforma'[VidaDesl] > 0),
+        KEEPFILTERS(FILTER(ALL('tbReforma'[Status]), TRIM('tbReforma'[Status]) <> "Cancelado"))
+    )
+
+AN Vida no desligamento 12m anteriores =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -13)
+RETURN
+    CALCULATE(
+        AVERAGE('tbReforma'[VidaDesl]),
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        KEEPFILTERS('tbReforma'[Data_Deslig] >= Ini && 'tbReforma'[Data_Deslig] < Fim + 1),
+        KEEPFILTERS('tbReforma'[VidaDesl] > 0),
+        KEEPFILTERS(FILTER(ALL('tbReforma'[Status]), TRIM('tbReforma'[Status]) <> "Cancelado"))
+    )
+
+AN Var vida 12m =
+VAR A = [AN Vida no desligamento 12m]
+VAR B = [AN Vida no desligamento 12m anteriores]
+RETURN
+    IF(ISBLANK(B) || B = 0, BLANK(), DIVIDE(A - B, B))
+
+AN Comparação vida 12m =
+VAR V = [AN Var vida 12m]
+VAR B = [AN Vida no desligamento 12m anteriores]
+RETURN
+    IF(
+        ISBLANK(V),
+        "Sem desligamentos nos 12 meses anteriores para comparar",
+        IF(V > 0, "▲ ", IF(V < 0, "▼ ", "= ")) & FORMAT(ABS(V), "0%") & " vs 12 meses anteriores (" & FORMAT(B, "#,0") & " dias)"
+    )
+
+AN Cor comparação vida =
+VAR V = [AN Var vida 12m]
+RETURN
+    SWITCH(TRUE(), ISBLANK(V), "#5F6680", V > 0, "#1A7A43", V < 0, "#A3241A", "#5F6680")
+
+AN Dias parado por reforma =
+VAR Base =
+    FILTER(
+        'tbReforma',
+        NOT ISBLANK('tbReforma'[Data_Deslig])
+            && NOT ISBLANK('tbReforma'[Liberar_Aquec])
+            && NOT ISBLANK('tbReforma'[Partida])
+            && 'tbReforma'[Data_Deslig] <= 'tbReforma'[Liberar_Aquec]
+            && 'tbReforma'[Liberar_Aquec] <= 'tbReforma'[Partida]
+            && TRIM('tbReforma'[Status]) <> "Cancelado"
+    )
+RETURN
+    AVERAGEX(Base, DATEDIFF('tbReforma'[Data_Deslig], 'tbReforma'[Partida], DAY))
+
+AN Dias até a liberação =
+VAR Base =
+    FILTER(
+        'tbReforma',
+        NOT ISBLANK('tbReforma'[Data_Deslig])
+            && NOT ISBLANK('tbReforma'[Liberar_Aquec])
+            && NOT ISBLANK('tbReforma'[Partida])
+            && 'tbReforma'[Data_Deslig] <= 'tbReforma'[Liberar_Aquec]
+            && 'tbReforma'[Liberar_Aquec] <= 'tbReforma'[Partida]
+            && TRIM('tbReforma'[Status]) <> "Cancelado"
+    )
+RETURN
+    AVERAGEX(Base, DATEDIFF('tbReforma'[Data_Deslig], 'tbReforma'[Liberar_Aquec], DAY))
+
+AN Dias da liberação à partida =
+VAR Base =
+    FILTER(
+        'tbReforma',
+        NOT ISBLANK('tbReforma'[Data_Deslig])
+            && NOT ISBLANK('tbReforma'[Liberar_Aquec])
+            && NOT ISBLANK('tbReforma'[Partida])
+            && 'tbReforma'[Data_Deslig] <= 'tbReforma'[Liberar_Aquec]
+            && 'tbReforma'[Liberar_Aquec] <= 'tbReforma'[Partida]
+            && TRIM('tbReforma'[Status]) <> "Cancelado"
+    )
+RETURN
+    AVERAGEX(Base, DATEDIFF('tbReforma'[Liberar_Aquec], 'tbReforma'[Partida], DAY))
+
+AN Reformas com datas completas =
+VAR Base =
+    FILTER(
+        'tbReforma',
+        NOT ISBLANK('tbReforma'[Data_Deslig])
+            && NOT ISBLANK('tbReforma'[Liberar_Aquec])
+            && NOT ISBLANK('tbReforma'[Partida])
+            && 'tbReforma'[Data_Deslig] <= 'tbReforma'[Liberar_Aquec]
+            && 'tbReforma'[Liberar_Aquec] <= 'tbReforma'[Partida]
+            && TRIM('tbReforma'[Status]) <> "Cancelado"
+    )
+RETURN
+    COALESCE(COUNTROWS(Base), 0)
+
+AN Dias parado (mediana) =
+VAR Base =
+    FILTER(
+        'tbReforma',
+        NOT ISBLANK('tbReforma'[Data_Deslig])
+            && NOT ISBLANK('tbReforma'[Liberar_Aquec])
+            && NOT ISBLANK('tbReforma'[Partida])
+            && 'tbReforma'[Data_Deslig] <= 'tbReforma'[Liberar_Aquec]
+            && 'tbReforma'[Liberar_Aquec] <= 'tbReforma'[Partida]
+            && TRIM('tbReforma'[Status]) <> "Cancelado"
+    )
+RETURN
+    MEDIANX(Base, DATEDIFF('tbReforma'[Data_Deslig], 'tbReforma'[Partida], DAY))
+
+AN Dias parado (máximo) =
+VAR Base =
+    FILTER(
+        'tbReforma',
+        NOT ISBLANK('tbReforma'[Data_Deslig])
+            && NOT ISBLANK('tbReforma'[Liberar_Aquec])
+            && NOT ISBLANK('tbReforma'[Partida])
+            && 'tbReforma'[Data_Deslig] <= 'tbReforma'[Liberar_Aquec]
+            && 'tbReforma'[Liberar_Aquec] <= 'tbReforma'[Partida]
+            && TRIM('tbReforma'[Status]) <> "Cancelado"
+    )
+RETURN
+    MAXX(Base, DATEDIFF('tbReforma'[Data_Deslig], 'tbReforma'[Partida], DAY))
+
+AN Dias parado 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+RETURN
+    CALCULATE(
+        [AN Dias parado por reforma],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        KEEPFILTERS('tbReforma'[Liberar_Aquec] >= Ini && 'tbReforma'[Liberar_Aquec] < Fim + 1)
+    )
+
+AN Dias parado 12m anteriores =
+VAR Ini = EOMONTH(TODAY(), -25) + 1
+VAR Fim = EOMONTH(TODAY(), -13)
+RETURN
+    CALCULATE(
+        [AN Dias parado por reforma],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        KEEPFILTERS('tbReforma'[Liberar_Aquec] >= Ini && 'tbReforma'[Liberar_Aquec] < Fim + 1)
+    )
+
+AN Base dias parado 12m =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+VAR N =
+    CALCULATE(
+        [AN Reformas com datas completas],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        KEEPFILTERS('tbReforma'[Liberar_Aquec] >= Ini && 'tbReforma'[Liberar_Aquec] < Fim + 1)
+    )
+RETURN
+    "Base: " & FORMAT(N, "0") & " reforma(s) com as 3 datas em ordem"
+
+AN Var dias parado 12m =
+VAR A = [AN Dias parado 12m]
+VAR B = [AN Dias parado 12m anteriores]
+RETURN
+    IF(ISBLANK(B) || B = 0, BLANK(), DIVIDE(A - B, B))
+
+AN Comparação dias parado 12m =
+VAR V = [AN Var dias parado 12m]
+VAR B = [AN Dias parado 12m anteriores]
+RETURN
+    IF(
+        ISBLANK(V),
+        "Sem base nos 12 meses anteriores para comparar",
+        IF(V > 0, "▲ ", IF(V < 0, "▼ ", "= ")) & FORMAT(ABS(V), "0%") & " vs 12 meses anteriores (" & FORMAT(B, "0.0") & " dias)"
+    )
+
+AN Cor comparação dias parado =
+VAR V = [AN Var dias parado 12m]
+RETURN
+    SWITCH(TRUE(), ISBLANK(V), "#5F6680", V > 0, "#A3241A", V < 0, "#1A7A43", "#5F6680")
+
+AN Destaque sala com mais vazamentos =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+VAR Itens =
+    FILTER(
+        ADDCOLUMNS(
+            VALUES('Grupos'[Sala]),
+            "@n",
+                CALCULATE(
+                    [AN Vazamentos],
+                    REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+                    DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+                )
+        ),
+        LEN('Grupos'[Sala] & "") > 0 && [@n] > 0
+    )
+VAR Total = SUMX(Itens, [@n])
+VAR Maior = MAXX(Itens, [@n])
+VAR Lideres = FILTER(Itens, [@n] = Maior)
+VAR Nomes = CONCATENATEX(Lideres, 'Grupos'[Sala] & "", " e ")
+RETURN
+    IF(
+        ISBLANK(Total),
+        "Nenhum vazamento com sala identificada de " & [AN Janela 12m],
+        IF(
+            COUNTROWS(Lideres) = 1,
+            "Sala com mais vazamentos: " & Nomes & ", com " & FORMAT(Maior, "0") & " dos " & FORMAT(Total, "0") & " vazamentos (" & FORMAT(DIVIDE(Maior, Total), "0%") & ") de " & [AN Janela 12m],
+            "Salas empatadas em vazamentos: " & Nomes & ", com " & FORMAT(Maior, "0") & " vazamentos cada, de " & FORMAT(Total, "0") & " em " & [AN Janela 12m]
+        )
+    )
+
+AN Destaque principal motivo de vazamento =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+VAR Itens =
+    FILTER(
+        ADDCOLUMNS(
+            VALUES('tbVazamentos'[Ds_Motivo_Vazamento]),
+            "@n",
+                CALCULATE(
+                    [AN Vazamentos],
+                    REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+                    DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+                )
+        ),
+        LEN('tbVazamentos'[Ds_Motivo_Vazamento] & "") > 0 && [@n] > 0
+    )
+VAR Total = SUMX(Itens, [@n])
+VAR Maior = MAXX(Itens, [@n])
+VAR Lideres = FILTER(Itens, [@n] = Maior)
+VAR Nomes = CONCATENATEX(Lideres, 'tbVazamentos'[Ds_Motivo_Vazamento] & "", " e ")
+RETURN
+    IF(
+        ISBLANK(Total),
+        "Nenhum vazamento com motivo informado de " & [AN Janela 12m],
+        IF(
+            COUNTROWS(Lideres) = 1,
+            "Motivo mais frequente: " & Nomes & ", com " & FORMAT(Maior, "0") & " dos " & FORMAT(Total, "0") & " vazamentos (" & FORMAT(DIVIDE(Maior, Total), "0%") & ") de " & [AN Janela 12m],
+            "Motivos empatados: " & Nomes & ", com " & FORMAT(Maior, "0") & " vazamentos cada, de " & FORMAT(Total, "0") & " em " & [AN Janela 12m]
+        )
+    )
+
+AN Destaque forno com falha repetida =
+VAR Ini = [AN Início 12m]
+VAR Fim = [AN Fim 12m]
+VAR Fornos =
+    FILTER(
+        ADDCOLUMNS(
+            VALUES('tbVazamentos'[Cd_Forno]),
+            "@n",
+                CALCULATE(
+                    [AN Ocorrências de falha],
+                    REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+                    DATESBETWEEN('dCalendario_Painel'[Date], Ini, Fim)
+                )
+        ),
+        [@n] >= 2
+    )
+VAR N = COALESCE(COUNTROWS(Fornos), 0)
+VAR Maior = MAXX(Fornos, [@n])
+VAR Lideres = CONCATENATEX(FILTER(Fornos, [@n] = Maior), FORMAT('tbVazamentos'[Cd_Forno], "0"), ", ")
+RETURN
+    IF(
+        N = 0,
+        "Nenhum forno teve mais de uma falha (vazamento ou infiltração) de " & [AN Janela 12m],
+        FORMAT(N, "0") & " forno(s) com 2 ou mais falhas de " & [AN Janela 12m] & ". Maior recorrência: forno " & Lideres & " (" & FORMAT(Maior, "0") & " falhas)"
+    )
+
+AN Destaque reforma mais longa =
+VAR T =
+    FILTER(
+        ALL('tbReforma'),
+        'tbReforma'[Status] = "Andamento" && NOT ISBLANK('tbReforma'[Data_Deslig])
+    )
+VAR N = COALESCE(COUNTROWS(T), 0)
+VAR Maior = MAXX(T, 'tbReforma'[Dias_Reforma])
+VAR Fornos = CONCATENATEX(FILTER(T, 'tbReforma'[Dias_Reforma] = Maior), FORMAT('tbReforma'[Forno], "0"), ", ")
+RETURN
+    IF(
+        N = 0,
+        "Nenhuma reforma em andamento no cadastro",
+        FORMAT(N, "0") & " reforma(s) em andamento. A mais longa é a do forno " & Fornos & ", com " & FORMAT(Maior, "0") & " dias desde o desligamento"
+    )
+
+AN Pontos de atenção do cadastro =
+VAR N = [RF Avisos de cadastro]
+RETURN
+    IF(
+        N = 0,
+        "Sem conflito de cadastro nas baias pelas regras do painel.",
+        FORMAT(N, "0") & " ocorrência(s) de cadastro nas baias precisam de conferência (tag repetida, cadastro incompleto ou conflito com o aquecimento) antes de ler a ocupação."
+    )
+
+AN Ferro médio =
+CALCULATE(
+    AVERAGE('tbStatusFornos'[Ferro]),
+    KEEPFILTERS('tbStatusFornos'[Ferro] > 0)
+)
+
+AN Última data do tbStatusFornos =
+CALCULATE(MAX('tbStatusFornos'[Data registrada]), ALL('tbStatusFornos'))
+
+AN Ferro 30 dias =
+VAR Fim = [AN Última data do tbStatusFornos]
+VAR Ini = Fim - 29
+RETURN
+    CALCULATE(
+        [AN Ferro médio],
+        REMOVEFILTERS('dCalendario_Painel'),
+        REMOVEFILTERS('dCalendario_Painel_Hierarquia'),
+        KEEPFILTERS('tbStatusFornos'[Data registrada] >= Ini && 'tbStatusFornos'[Data registrada] <= Fim)
+    )
+
+AN Ferro 30 dias da sala =
+VAR S = SELECTEDVALUE('Grupos'[Sala])
+RETURN
+    IF(
+        ISBLANK(S),
+        BLANK(),
+        CALCULATE([AN Ferro 30 dias], REMOVEFILTERS('Grupos'), 'Grupos'[Sala] = S)
+    )
+
+AN Ferro acima da sala =
+VAR F = [AN Ferro 30 dias]
+VAR S = [AN Ferro 30 dias da sala]
+RETURN
+    IF(ISBLANK(F) || ISBLANK(S), BLANK(), DIVIDE(F - S, S))
+
+AN Vida atual do forno =
+MAX('Grupos'[Vida])
+
+AN Correlação ferro e vida =
+VAR T =
+    FILTER(
+        ADDCOLUMNS(
+            VALUES('Grupos'[Forno]),
+            "@x", [AN Vida atual do forno],
+            "@y", [AN Ferro 30 dias]
+        ),
+        NOT ISBLANK([@x]) && NOT ISBLANK([@y])
+    )
+VAR N = COUNTROWS(T)
+VAR MX = AVERAGEX(T, [@x])
+VAR MY = AVERAGEX(T, [@y])
+VAR SXY = SUMX(T, ([@x] - MX) * ([@y] - MY))
+VAR SXX = SUMX(T, ([@x] - MX) ^ 2)
+VAR SYY = SUMX(T, ([@y] - MY) ^ 2)
+RETURN
+    IF(N < 10, BLANK(), DIVIDE(SXY, SQRT(SXX * SYY)))
+
+AN Texto correlação ferro e vida =
+VAR R = [AN Correlação ferro e vida]
+VAR N =
+    COUNTROWS(
+        FILTER(
+            ADDCOLUMNS(
+                VALUES('Grupos'[Forno]),
+                "@x", [AN Vida atual do forno],
+                "@y", [AN Ferro 30 dias]
+            ),
+            NOT ISBLANK([@x]) && NOT ISBLANK([@y])
+        )
+    )
+RETURN
+    IF(
+        ISBLANK(R),
+        "Menos de 10 fornos com ferro e vida para calcular a correlação",
+        "Correlação entre vida e ferro: r = " & FORMAT(R, "0.00") & " em " & FORMAT(N, "0") & " fornos. Correlação não prova causa."
+    )
+
+AN Legenda janela 12m =
+[AN Janela 12m] & " · comparado com os 12 meses anteriores"
+
+// ===== Tabela: BI_Historico =====
+
+Tem dados no histórico =
+VAR N = COUNTROWS('BI_Historico')
+    + COUNTROWS('BI_Historico_Aquecimento')
+    + COUNTROWS('BI_Historico_Enguzamento')
+    + COUNTROWS('BI_Historico_Movimentacoes')
+    + COUNTROWS('BI_Historico_Consolidacao')
+RETURN IF(N > 0, 1, 0)
+
+// ===== Tabela: ProgramacaoAnual =====
+
+_Prog_ano =
+CALCULATE([Painel Programação no período],REMOVEFILTERS('dCalendario_Painel'), 'dCalendario_Painel'[Ano]=YEAR(TODAY()))

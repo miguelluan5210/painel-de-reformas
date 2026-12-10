@@ -1,0 +1,923 @@
+// tbAquecimento[BI_DataHoraMedicao]
+VAR D='tbAquecimento'[Dt_Medicao] VAR H=TRIM('tbAquecimento'[Hr_Medicao])
+VAR Hora=IF(LEN(H)>0,IFERROR(TIMEVALUE(H),BLANK()),BLANK())
+RETURN IF(ISBLANK(D)||ISBLANK(Hora),BLANK(),DATE(YEAR(D),MONTH(D),DAY(D))+Hora)
+
+// tbBlocos[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbBlocos'),'tbBlocos'[Id_Reforma]=K),'tbBlocos'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbCabeceira[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbCabeceira'),'tbCabeceira'[Id_Reforma]=K),'tbCabeceira'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbChecklistInicial[Situacao_BI]
+VAR V=[Medicao] VAR V2=[Medicao_2] VAR V3=[Medicao_3] VAR I=[Item]
+VAR Lo=SWITCH(I,3,340,4,400,7,4174,8,8294,BLANK()) VAR Hi=SWITCH(I,1,20,3,360,4,420,7,4194,8,8314,BLANK())
+VAR Bad1=NOT ISBLANK(V) && ((NOT ISBLANK(Lo)&&V<Lo)||(NOT ISBLANK(Hi)&&V>Hi))
+VAR Bad2=I=8 && NOT ISBLANK(V2) && (V2<Lo||V2>Hi) VAR Bad3=I=8 && NOT ISBLANK(V3) && (V3<Lo||V3>Hi)
+VAR TemLeitura=NOT ISBLANK(V)||(I=8 && (NOT ISBLANK(V2)||NOT ISBLANK(V3)))
+RETURN SWITCH(TRUE(), I=6,IF(LEN(TRIM([Check]))>0,"Inspeção visual","Inspeção não informada"),NOT TemLeitura,"Sem medição",Bad1||Bad2||Bad3,"Fora da faixa",I=8&&(ISBLANK(V)||ISBLANK(V2)||ISBLANK(V3)),"Medição parcial",ISBLANK(Lo)&&ISBLANK(Hi),"Avaliação manual","Na faixa")
+
+// tbChecklistInicial[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR I=[Item] VAR LastID=MAXX(FILTER(ALL('tbChecklistInicial'),'tbChecklistInicial'[Id_Reforma]=K && 'tbChecklistInicial'[Item]=I),'tbChecklistInicial'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbConcretoFundo[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbConcretoFundo'),'tbConcretoFundo'[Id_Reforma]=K),'tbConcretoFundo'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbConsolidado[Ciclo da reforma]
+RELATED('BI_Reforma'[Ciclo da reforma])
+
+// tbJuntas[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbJuntas'),'tbJuntas'[Id_Reforma]=K),'tbJuntas'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbRevestimentoLateral[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbRevestimentoLateral'),'tbRevestimentoLateral'[Id_Reforma]=K),'tbRevestimentoLateral'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbSoleira[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbSoleira'),'tbSoleira'[Id_Reforma]=K),'tbSoleira'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// tbSocagem[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR LastID=MAXX(FILTER(ALL('tbSocagem'),'tbSocagem'[Id_Reforma]=K),'tbSocagem'[ID]) RETURN IF([ID]=LastID,"Sim","Não")
+
+// BI_Reforma[Ciclo da reforma]
+VAR TagAtual = 'BI_Reforma'[Tag_Bacia]
+VAR Ordem = RANKX(FILTER(ALL('BI_Reforma'[Id_Reforma], 'BI_Reforma'[Tag_Bacia]), 'BI_Reforma'[Tag_Bacia] = TagAtual), 'BI_Reforma'[Id_Reforma], , ASC, DENSE)
+RETURN "Tag " & COALESCE(TagAtual,"não informada") & " · ciclo " & FORMAT(Ordem,"000")
+
+// BI_Reforma[Inicio_registrado]
+VAR K = 'BI_Reforma'[Id_Reforma]
+RETURN MINX(FILTER(ALL('BI_Registros'[Id_Reforma], 'BI_Registros'[Data]), 'BI_Registros'[Id_Reforma] = K && NOT ISBLANK('BI_Registros'[Data])), 'BI_Registros'[Data])
+
+// BI_Reforma[Conclusao_registrada]
+VAR K = 'BI_Reforma'[Id_Reforma]
+RETURN MAXX(FILTER(ALL('tbConsolidado'[Id_Reforma], 'tbConsolidado'[Finalizado], 'tbConsolidado'[Dt_Carregamento_Forno]), 'tbConsolidado'[Id_Reforma] = K && 'tbConsolidado'[Finalizado] == 1 && NOT ISBLANK('tbConsolidado'[Dt_Carregamento_Forno])), 'tbConsolidado'[Dt_Carregamento_Forno])
+
+// BI_Reforma[Duracao_registrada_dias]
+VAR Inicio = 'BI_Reforma'[Inicio_registrado]
+VAR Fim = 'BI_Reforma'[Conclusao_registrada]
+RETURN IF(NOT ISBLANK(Inicio) && NOT ISBLANK(Fim) && Fim >= Inicio, Fim - Inicio, BLANK())
+
+// BI_Reforma[Faixa de duração registrada]
+VAR D = 'BI_Reforma'[Duracao_registrada_dias] RETURN IF(ISBLANK(D),BLANK(),SWITCH(TRUE(),D<=7,"01 · até 7 dias",D<=14,"02 · >7 a 14 dias",D<=30,"03 · >14 a 30 dias",D<=60,"04 · >30 a 60 dias",D<=90,"05 · >60 a 90 dias","06 · acima de 90 dias"))
+
+// Tabela calculada BI_Baias
+DATATABLE("Baia", STRING, {{"A1"},{"A2"},{"A3"},{"A4"},{"A5"},{"A6"},{"A7"},{"B1"},{"B2"},{"B3"},{"B4"},{"B5"},{"B6"},{"B7"}})
+
+// Tabela calculada BI_Etapas
+DATATABLE("Etapa",STRING,"Ordem",INTEGER,{{"Checklist Inicial",1},{"Concreto de Fundo",2},{"Soleira",3},{"Cabeceira",4},{"Colocação de Blocos",5},{"Revestimento Lateral",6},{"Socagem Juntas",7},{"Socagem Rampas",8}})
+
+// BI_Medicoes[Desvio]
+IF(ISBLANK([Medicao]) || ISBLANK([Alvo]), BLANK(), [Medicao]-[Alvo])
+
+// BI_Medicoes[Situacao]
+SWITCH(TRUE(), ISBLANK([Medicao]), "Sem medição", ISBLANK([Limite_Inferior]) && ISBLANK([Limite_Superior]), "Padrão não definido", NOT ISBLANK([Limite_Inferior]) && [Medicao]<[Limite_Inferior], "Fora da faixa", NOT ISBLANK([Limite_Superior]) && [Medicao]>[Limite_Superior], "Fora da faixa", "Na faixa")
+
+// BI_Medicoes[BI_ChaveLancamento]
+[Etapa] & "|" & FORMAT([ID_Registro], "0")
+
+// BI_Medicoes[Região e ponto]
+COALESCE('BI_Medicoes'[Regiao],"Sem região") & " · " & COALESCE('BI_Medicoes'[Ponto],"Sem ponto")
+
+// BI_Materiais[BI_ChaveLancamento]
+[Etapa] & "|" & FORMAT([ID_Registro], "0")
+
+// BI_Materiais[Ciclo da reforma]
+RELATED('BI_Reforma'[Ciclo da reforma])
+
+// BI_Registros[BI_ChaveLancamento]
+[Etapa] & "|" & FORMAT([ID_Registro], "0")
+
+// BI_Registros[BI_UltimoRegistro]
+VAR K=[Id_Reforma] VAR E=[Etapa] VAR ItemAtual=[Item inspecionado]
+VAR Ultimo=MAXX(FILTER(ALL('BI_Registros'), 'BI_Registros'[Id_Reforma]=K && 'BI_Registros'[Etapa]=E && (E<>"Checklist Inicial" || 'BI_Registros'[Item inspecionado]=ItemAtual)), 'BI_Registros'[ID_Registro])
+RETURN IF([ID_Registro]=Ultimo,"Sim","Não")
+
+// BI_Registros[Item inspecionado]
+VAR EtapaAtual = 'BI_Registros'[Etapa]
+VAR RegistroAtual = 'BI_Registros'[ID_Registro]
+VAR ReformaAtual = 'BI_Registros'[Id_Reforma]
+
+VAR NumeroItem =
+    IF(
+        EtapaAtual = "Checklist Inicial",
+        LOOKUPVALUE(
+            'tbChecklistInicial'[Item],
+            'tbChecklistInicial'[ID], RegistroAtual,
+            'tbChecklistInicial'[Id_Reforma], ReformaAtual
+        )
+    )
+
+RETURN
+    IF(
+        EtapaAtual = "Checklist Inicial",
+        COALESCE(
+            LOOKUPVALUE(
+                'BI_ItensChecklist'[Descricao],
+                'BI_ItensChecklist'[Item], NumeroItem
+            ),
+            "Item não identificado"
+        ),
+        BLANK()
+    )
+
+// Tabela calculada BI_ItensChecklist
+DATATABLE("Item",INTEGER,"Descricao",STRING,"Especificacao",STRING,{{1,"Lacuna entre viga T e bacia","Até 20 mm"},{2,"Medida lateral da bacia","1571 mm — tolerância não informada"},{3,"Chapa da aba superior / pisante","350 ± 10 mm"},{4,"Chapa de pisante das laterais","410 ± 10 mm"},{5,"Janela de visita","180 × 190 mm"},{6,"Encrustamento / abaulamento","Inspeção visual"},{7,"Distância entre janelas de visita","4184 ± 10 mm"},{8,"Distância entre cabeceiras","8304 ± 10 mm · 3 amostras"}})
+
+// Tabela calculada BI_Medidas
+ROW("_",1)
+
+// Tabela calculada BI_BaiasAquecimento
+DATATABLE("Baia", STRING, "Ordem", INTEGER, {{"A9",1},{"A10",2},{"A11",3},{"A12",4},{"A13",5}})
+
+// Tabela calculada BI_Historico
+// Historico de todos os lancamentos das oito etapas da reforma.
+// Nao aplica BI_UltimoRegistro nem No_controle_atual.
+VAR HistoricoPorRegistro =
+    GENERATE(
+        'BI_Registros',
+        VAR ReformaAtual = 'BI_Registros'[Id_Reforma]
+        VAR RegistroAtual = 'BI_Registros'[ID_Registro]
+        VAR EtapaAtual = 'BI_Registros'[Etapa]
+        VAR EhChecklist = EtapaAtual = "Checklist Inicial"
+        VAR CriadoEm = SWITCH(EtapaAtual,
+"Checklist Inicial", LOOKUPVALUE('tbChecklistInicial'[Criado], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual),
+"Concreto de Fundo", LOOKUPVALUE('tbConcretoFundo'[Criado], 'tbConcretoFundo'[Id_Reforma], ReformaAtual, 'tbConcretoFundo'[ID], RegistroAtual),
+"Soleira", LOOKUPVALUE('tbSoleira'[Criado], 'tbSoleira'[Id_Reforma], ReformaAtual, 'tbSoleira'[ID], RegistroAtual),
+"Cabeceira", LOOKUPVALUE('tbCabeceira'[Criado], 'tbCabeceira'[Id_Reforma], ReformaAtual, 'tbCabeceira'[ID], RegistroAtual),
+"Colocação de Blocos", LOOKUPVALUE('tbBlocos'[Criado], 'tbBlocos'[Id_Reforma], ReformaAtual, 'tbBlocos'[ID], RegistroAtual),
+"Revestimento Lateral", LOOKUPVALUE('tbRevestimentoLateral'[Criado], 'tbRevestimentoLateral'[Id_Reforma], ReformaAtual, 'tbRevestimentoLateral'[ID], RegistroAtual),
+"Socagem Juntas", LOOKUPVALUE('tbJuntas'[Criado], 'tbJuntas'[Id_Reforma], ReformaAtual, 'tbJuntas'[ID], RegistroAtual),
+"Socagem Rampas", LOOKUPVALUE('tbSocagem'[Criado], 'tbSocagem'[Id_Reforma], ReformaAtual, 'tbSocagem'[ID], RegistroAtual),
+BLANK())
+        VAR DataReferencia = COALESCE('BI_Registros'[Data], CriadoEm)
+        VAR OrigemDaData =
+            SWITCH(TRUE(),
+                EhChecklist, "Cadastro do checklist",
+                NOT ISBLANK('BI_Registros'[Data]), "Data informada da etapa",
+                NOT ISBLANK(CriadoEm), "Cadastro; data da etapa não informada",
+                "Data não informada"
+            )
+        VAR ConjuntoBarraBloco =
+            IF(EtapaAtual = "Colocação de Blocos",
+                LOOKUPVALUE('tbBlocos'[Id_BarraBloco],
+                    'tbBlocos'[Id_Reforma], ReformaAtual,
+                    'tbBlocos'[ID], RegistroAtual))
+
+        // Agrupa as leituras do mesmo ponto sem somar nem calcular medias.
+        VAR MedicoesDoRegistro =
+            FILTER('BI_Medicoes',
+                'BI_Medicoes'[Id_Reforma] = ReformaAtual
+                && 'BI_Medicoes'[ID_Registro] = RegistroAtual
+                && 'BI_Medicoes'[Etapa] = EtapaAtual)
+        VAR Pontos =
+            SUMMARIZE(MedicoesDoRegistro,
+                'BI_Medicoes'[Grupo], 'BI_Medicoes'[Regiao], 'BI_Medicoes'[Ponto],
+                'BI_Medicoes'[Linha], 'BI_Medicoes'[Ordem])
+        VAR PontosComDados =
+            GENERATE(Pontos,
+                VAR GrupoAtual = 'BI_Medicoes'[Grupo]
+                VAR RegiaoAtual = 'BI_Medicoes'[Regiao]
+                VAR PontoAtual = 'BI_Medicoes'[Ponto]
+                VAR LinhaAtual = 'BI_Medicoes'[Linha]
+                VAR OrdemAtual = 'BI_Medicoes'[Ordem]
+                VAR LeiturasDoPonto =
+                    FILTER(MedicoesDoRegistro,
+                        'BI_Medicoes'[Grupo] = GrupoAtual
+                        && 'BI_Medicoes'[Regiao] = RegiaoAtual
+                        && 'BI_Medicoes'[Ponto] = PontoAtual
+                        && 'BI_Medicoes'[Linha] = LinhaAtual
+                        && 'BI_Medicoes'[Ordem] = OrdemAtual)
+                VAR NomeDoPonto =
+                    IF(LEN(RegiaoAtual) > 0 && RegiaoAtual <> GrupoAtual,
+                        RegiaoAtual & IF(LEN(PontoAtual) > 0 && PontoAtual <> RegiaoAtual, " · " & PontoAtual, ""),
+                        COALESCE(PontoAtual, LinhaAtual, GrupoAtual))
+                VAR Esperadas = COUNTROWS(LeiturasDoPonto)
+                VAR Preenchidas = COUNTX(LeiturasDoPonto, 'BI_Medicoes'[Medicao])
+                VAR ForaDaFaixa = COUNTROWS(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Situacao] = "Fora da faixa"))
+                VAR ValoresDoPonto =
+                    CONCATENATEX(LeiturasDoPonto,
+                        IF(Esperadas > 1, "Leitura " & 'BI_Medicoes'[Coluna] & ": ", "")
+                        & IF(ISBLANK('BI_Medicoes'[Medicao]), "Não informada",
+                            FORMAT('BI_Medicoes'[Medicao], "0.0#########", "pt-BR"))
+                        & IF('BI_Medicoes'[Situacao] = "Fora da faixa", " (fora da faixa)", ""),
+                        UNICHAR(10), 'BI_Medicoes'[Coluna], ASC)
+                VAR LimiteInferior = MAXX(LeiturasDoPonto, 'BI_Medicoes'[Limite_Inferior])
+                VAR LimiteSuperior = MAXX(LeiturasDoPonto, 'BI_Medicoes'[Limite_Superior])
+                VAR ValorAlvo = MAXX(LeiturasDoPonto, 'BI_Medicoes'[Alvo])
+                VAR TemFaixa = NOT ISBLANK(LimiteInferior) || NOT ISBLANK(LimiteSuperior)
+                VAR ReferenciaDoPonto =
+                    IF(NOT TemFaixa && ISBLANK(ValorAlvo), "Não cadastrada",
+                        IF(NOT ISBLANK(LimiteInferior), "Mín.: " & FORMAT(LimiteInferior, "0.0#########", "pt-BR"), "")
+                        & IF(NOT ISBLANK(LimiteSuperior), IF(NOT ISBLANK(LimiteInferior), UNICHAR(10), "") & "Máx.: " & FORMAT(LimiteSuperior, "0.0#########", "pt-BR"), "")
+                        & IF(NOT ISBLANK(ValorAlvo), IF(TemFaixa, UNICHAR(10), "") & "Alvo: " & FORMAT(ValorAlvo, "0.0#########", "pt-BR"), ""))
+                VAR AvaliacaoDoPonto =
+                    SWITCH(TRUE(),
+                        Preenchidas = 0, "Sem medição",
+                        ForaDaFaixa > 0, "Fora da faixa" & IF(Preenchidas < Esperadas, " · parcial", ""),
+                        Preenchidas < Esperadas, "Parcial: " & Preenchidas & " de " & Esperadas,
+                        TemFaixa, "Na faixa",
+                        "Sem faixa definida")
+                RETURN ROW(
+    "__Processo", GrupoAtual,
+    "__Item", NomeDoPonto,
+    "__Valores", ValoresDoPonto,
+    "__Referencia", ReferenciaDoPonto,
+    "__Avaliacao", AvaliacaoDoPonto,
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", MAXX(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Coluna] = "1"), 'BI_Medicoes'[Medicao]),
+    "__Leitura2", MAXX(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Coluna] = "2"), 'BI_Medicoes'[Medicao]),
+    "__Leitura3", MAXX(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Coluna] = "3"), 'BI_Medicoes'[Medicao]),
+    "__Leitura4", MAXX(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Coluna] = "4"), 'BI_Medicoes'[Medicao]),
+    "__Leitura5", MAXX(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Coluna] = "5"), 'BI_Medicoes'[Medicao]),
+    "__Leitura6", MAXX(FILTER(LeiturasDoPonto, 'BI_Medicoes'[Coluna] = "6"), 'BI_Medicoes'[Medicao]),
+    "__Ordem", OrdemAtual,
+    "__Tipo", "Medição",
+    "__StatusInformado", BLANK()
+)
+            )
+        VAR LinhasMedicoes = SELECTCOLUMNS(FILTER(PontosComDados, NOT EhChecklist),
+    "__Processo", [__Processo],
+    "__Item", [__Item],
+    "__Valores", [__Valores],
+    "__Referencia", [__Referencia],
+    "__Avaliacao", [__Avaliacao],
+    "__Marca", [__Marca],
+    "__Lote", [__Lote],
+    "__Sacos", [__Sacos],
+    "__Agua", [__Agua],
+    "__Leitura1", [__Leitura1],
+    "__Leitura2", [__Leitura2],
+    "__Leitura3", [__Leitura3],
+    "__Leitura4", [__Leitura4],
+    "__Leitura5", [__Leitura5],
+    "__Leitura6", [__Leitura6],
+    "__Ordem", [__Ordem],
+    "__Tipo", [__Tipo],
+    "__StatusInformado", [__StatusInformado]
+)
+
+        VAR MateriaisDoRegistro =
+            FILTER('BI_Materiais',
+                'BI_Materiais'[Id_Reforma] = ReformaAtual
+                && 'BI_Materiais'[ID_Registro] = RegistroAtual
+                && 'BI_Materiais'[Etapa] = EtapaAtual)
+        VAR MateriaisComDados =
+            GENERATE(MateriaisDoRegistro,
+                VAR DescricaoMaterial =
+                    "Marca: " & IF(LEN('BI_Materiais'[Marca]) > 0, 'BI_Materiais'[Marca], "Não informada")
+                    & UNICHAR(10) & "Lote: " & IF(LEN('BI_Materiais'[Lote]) > 0, 'BI_Materiais'[Lote], "Não informado")
+                    & IF(NOT ISBLANK('BI_Materiais'[Qtd_Sacos]), UNICHAR(10) & "Sacos: " & FORMAT('BI_Materiais'[Qtd_Sacos], "0.##########", "pt-BR"), "")
+                    & IF(NOT ISBLANK('BI_Materiais'[Agua_L]), UNICHAR(10) & "Água: " & FORMAT('BI_Materiais'[Agua_L], "0.0#########", "pt-BR") & " L", "")
+                RETURN ROW(
+    "__Processo", "Materiais e consumo",
+    "__Item", 'BI_Materiais'[Material],
+    "__Valores", DescricaoMaterial,
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", 'BI_Materiais'[Marca],
+    "__Lote", 'BI_Materiais'[Lote],
+    "__Sacos", 'BI_Materiais'[Qtd_Sacos],
+    "__Agua", 'BI_Materiais'[Agua_L],
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 1000,
+    "__Tipo", "Material",
+    "__StatusInformado", BLANK()
+)
+            )
+        VAR LinhasMateriais = SELECTCOLUMNS(MateriaisComDados,
+    "__Processo", [__Processo],
+    "__Item", [__Item],
+    "__Valores", [__Valores],
+    "__Referencia", [__Referencia],
+    "__Avaliacao", [__Avaliacao],
+    "__Marca", [__Marca],
+    "__Lote", [__Lote],
+    "__Sacos", [__Sacos],
+    "__Agua", [__Agua],
+    "__Leitura1", [__Leitura1],
+    "__Leitura2", [__Leitura2],
+    "__Leitura3", [__Leitura3],
+    "__Leitura4", [__Leitura4],
+    "__Leitura5", [__Leitura5],
+    "__Leitura6", [__Leitura6],
+    "__Ordem", [__Ordem],
+    "__Tipo", [__Tipo],
+    "__StatusInformado", [__StatusInformado]
+)
+
+        VAR NumeroItem = IF(EhChecklist, LOOKUPVALUE('tbChecklistInicial'[Item], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual))
+        VAR NomeItemChecklist = IF(EhChecklist, COALESCE(LOOKUPVALUE('BI_ItensChecklist'[Descricao], 'BI_ItensChecklist'[Item], NumeroItem), "Item não identificado"))
+        VAR EspecificacaoChecklist = IF(EhChecklist, LOOKUPVALUE('BI_ItensChecklist'[Especificacao], 'BI_ItensChecklist'[Item], NumeroItem))
+        VAR Medicao1 = IF(EhChecklist, LOOKUPVALUE('tbChecklistInicial'[Medicao], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual))
+        VAR Medicao2 = IF(EhChecklist, LOOKUPVALUE('tbChecklistInicial'[Medicao_2], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual))
+        VAR Medicao3 = IF(EhChecklist, LOOKUPVALUE('tbChecklistInicial'[Medicao_3], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual))
+        VAR CheckInformado = IF(EhChecklist, LOOKUPVALUE('tbChecklistInicial'[Check], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual))
+        VAR SituacaoChecklist = IF(EhChecklist, LOOKUPVALUE('tbChecklistInicial'[Situacao_BI], 'tbChecklistInicial'[Id_Reforma], ReformaAtual, 'tbChecklistInicial'[ID], RegistroAtual))
+        VAR LeiturasChecklist =
+            FILTER(UNION(
+                ROW("__N", 1, "__V", Medicao1),
+                ROW("__N", 2, "__V", Medicao2),
+                ROW("__N", 3, "__V", Medicao3)),
+                [__N] = 1 || NumeroItem = 8 || NOT ISBLANK([__V]))
+        VAR ValoresChecklist =
+            CONCATENATEX(LeiturasChecklist,
+                "Leitura " & [__N] & ": " & IF(ISBLANK([__V]), "Não informada", FORMAT([__V], "0.0#########", "pt-BR")),
+                UNICHAR(10), [__N], ASC)
+            & IF(LEN(CheckInformado) > 0, UNICHAR(10) & "Inspeção informada: " & CheckInformado, "")
+        VAR LinhaChecklist = FILTER(ROW(
+    "__Processo", "Inspeção inicial",
+    "__Item", NomeItemChecklist,
+    "__Valores", ValoresChecklist,
+    "__Referencia", EspecificacaoChecklist,
+    "__Avaliacao", SituacaoChecklist,
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", Medicao1,
+    "__Leitura2", Medicao2,
+    "__Leitura3", Medicao3,
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", NumeroItem,
+    "__Tipo", "Inspeção",
+    "__StatusInformado", CheckInformado
+), EhChecklist)
+
+        VAR ParametroMistura = FILTER(ROW(
+    "__Processo", "Preparo da mistura",
+    "__Item", "Método de mistura",
+    "__Valores", IF(LEN('BI_Registros'[Mistura]) > 0, 'BI_Registros'[Mistura], "Não informado"),
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 2000,
+    "__Tipo", "Parâmetro",
+    "__StatusInformado", BLANK()
+), EtapaAtual = "Concreto de Fundo")
+        VAR ParametroAgua = FILTER(ROW(
+    "__Processo", "Preparo da mistura",
+    "__Item", "Água da mistura",
+    "__Valores", IF(ISBLANK('BI_Registros'[Qtd_Agua]), "Não informado", FORMAT('BI_Registros'[Qtd_Agua], "0.0#########", "pt-BR") & " L"),
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", 'BI_Registros'[Qtd_Agua],
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 2001,
+    "__Tipo", "Parâmetro",
+    "__StatusInformado", BLANK()
+), EtapaAtual IN {"Concreto de Fundo", "Soleira"})
+        VAR ParametroSacos = FILTER(ROW(
+    "__Processo", "Preparo da mistura",
+    "__Item", "Quantidade de sacos",
+    "__Valores", IF(ISBLANK('BI_Registros'[Qtd_Sacos]), "Não informado", FORMAT('BI_Registros'[Qtd_Sacos], "0.##########", "pt-BR") & " sacos"),
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", 'BI_Registros'[Qtd_Sacos],
+    "__Agua", BLANK(),
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 2002,
+    "__Tipo", "Parâmetro",
+    "__StatusInformado", BLANK()
+), EtapaAtual = "Soleira")
+        VAR ParametroMontagem = FILTER(ROW(
+    "__Processo", "Montagem",
+    "__Item", "Tipo de montagem",
+    "__Valores", IF(LEN('BI_Registros'[Tipo_Montagem]) > 0, 'BI_Registros'[Tipo_Montagem], "Não informado"),
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 2003,
+    "__Tipo", "Parâmetro",
+    "__StatusInformado", BLANK()
+), EtapaAtual = "Revestimento Lateral")
+        VAR ParametroConjunto = FILTER(ROW(
+    "__Processo", "Montagem",
+    "__Item", "Conjunto barra-bloco",
+    "__Valores", IF(LEN(ConjuntoBarraBloco) > 0, ConjuntoBarraBloco, "Não informado"),
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 2004,
+    "__Tipo", "Parâmetro",
+    "__StatusInformado", BLANK()
+), EtapaAtual = "Colocação de Blocos")
+        VAR LinhasParametros = UNION(ParametroMistura, ParametroAgua, ParametroSacos, ParametroMontagem, ParametroConjunto)
+        VAR LinhaObservacao = FILTER(ROW(
+    "__Processo", "Observações",
+    "__Item", "Observações da etapa",
+    "__Valores", 'BI_Registros'[Observacoes],
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 3000,
+    "__Tipo", "Observação",
+    "__StatusInformado", BLANK()
+), LEN('BI_Registros'[Observacoes]) > 0)
+        VAR LinhasDados = UNION(LinhasMedicoes, LinhasMateriais, LinhaChecklist, LinhasParametros, LinhaObservacao)
+        VAR LinhaSemDetalhes = FILTER(ROW(
+    "__Processo", "Registro da etapa",
+    "__Item", "Registro da etapa",
+    "__Valores", "Lançamento existente; detalhes não informados",
+    "__Referencia", BLANK(),
+    "__Avaliacao", BLANK(),
+    "__Marca", BLANK(),
+    "__Lote", BLANK(),
+    "__Sacos", BLANK(),
+    "__Agua", BLANK(),
+    "__Leitura1", BLANK(),
+    "__Leitura2", BLANK(),
+    "__Leitura3", BLANK(),
+    "__Leitura4", BLANK(),
+    "__Leitura5", BLANK(),
+    "__Leitura6", BLANK(),
+    "__Ordem", 4000,
+    "__Tipo", "Registro",
+    "__StatusInformado", BLANK()
+), ISEMPTY(LinhasDados))
+        RETURN
+            ADDCOLUMNS(UNION(LinhasDados, LinhaSemDetalhes),
+                "__CriadoEm", CriadoEm,
+                "__DataReferencia", DataReferencia,
+                "__OrigemDaData", OrigemDaData)
+    )
+RETURN
+    SELECTCOLUMNS(HistoricoPorRegistro,
+        "Id_Reforma", 'BI_Registros'[Id_Reforma],
+        "ID_Registro", 'BI_Registros'[ID_Registro],
+        "Chave do lançamento", 'BI_Registros'[BI_ChaveLancamento],
+        "Forno", LOOKUPVALUE('BI_Reforma'[Forno], 'BI_Reforma'[Id_Reforma], 'BI_Registros'[Id_Reforma]),
+        "Tag", LOOKUPVALUE('BI_Reforma'[Tag_Bacia], 'BI_Reforma'[Id_Reforma], 'BI_Registros'[Id_Reforma]),
+        "Baia", LOOKUPVALUE('BI_Reforma'[Baia], 'BI_Reforma'[Id_Reforma], 'BI_Registros'[Id_Reforma]),
+        "Data do registro", [__DataReferencia],
+        "Data do filtro", VAR D = [__DataReferencia] RETURN IF(NOT ISBLANK(D), DATE(YEAR(D), MONTH(D), DAY(D))),
+        "Registrado em", [__CriadoEm],
+        "Origem da data", [__OrigemDaData],
+        "Etapa", 'BI_Registros'[Etapa],
+        "Processo", [__Processo],
+        "Item / ponto", [__Item],
+        "Medições", [__Valores],
+        "Referência", [__Referencia],
+        "Avaliação", [__Avaliacao],
+        "Status informado", [__StatusInformado],
+        "Turno", 'BI_Registros'[Turno],
+        "Observações", 'BI_Registros'[Observacoes],
+        "Detalhes",
+            "Baia: " & COALESCE(LOOKUPVALUE('BI_Reforma'[Baia], 'BI_Reforma'[Id_Reforma], 'BI_Registros'[Id_Reforma]), "Não informada")
+            & IF(LEN('BI_Registros'[Turno]) > 0, " · Turno: " & 'BI_Registros'[Turno], "")
+            & IF(NOT ISBLANK([__CriadoEm]), UNICHAR(10) & "Cadastro: " & FORMAT([__CriadoEm], "dd/MM/yyyy HH:mm:ss"), "")
+            & IF([__OrigemDaData] <> "Data informada da etapa", UNICHAR(10) & [__OrigemDaData], "")
+            & IF(LEN('BI_Registros'[Observacoes]) > 0, UNICHAR(10) & 'BI_Registros'[Observacoes], ""),
+        "Marca", [__Marca],
+        "Lote", [__Lote],
+        "Quantidade de sacos", [__Sacos],
+        "Água (L)", [__Agua],
+        "Leitura 1", [__Leitura1],
+        "Leitura 2", [__Leitura2],
+        "Leitura 3", [__Leitura3],
+        "Leitura 4", [__Leitura4],
+        "Leitura 5", [__Leitura5],
+        "Leitura 6", [__Leitura6],
+        "Ordem do ponto", [__Ordem],
+        "Tipo de dado", [__Tipo]
+    )
+
+// Tabela calculada BI_Processos
+VAR Processos = UNION(
+    SELECTCOLUMNS('BI_Medicoes', "Processo", 'BI_Medicoes'[Grupo]),
+    SELECTCOLUMNS('tbAquecimento', "Processo", IF(LEN(TRIM('tbAquecimento'[Tipo_Medicao])) > 0, TRIM('tbAquecimento'[Tipo_Medicao]), "Medição térmica")),
+    DATATABLE("Processo", STRING, {
+        {"Inspeção inicial"}, {"Materiais e consumo"}, {"Preparo da mistura"},
+        {"Montagem"}, {"Observações"}, {"Registro da etapa"},
+        {"Enguzamento barra-bloco"}, {"Movimentações"}, {"Consolidação da montagem"}
+    }))
+RETURN FILTER(DISTINCT(Processos), LEN([Processo]) > 0)
+
+// Tabela calculada BI_Historico_Aquecimento
+SELECTCOLUMNS('tbAquecimento',
+"Id_Reforma", IF(NOT ISBLANK('tbAquecimento'[Id_Reforma]), INT('tbAquecimento'[Id_Reforma])),
+"Processo", IF(LEN(TRIM('tbAquecimento'[Tipo_Medicao])) > 0, TRIM('tbAquecimento'[Tipo_Medicao]), "Medição térmica"),
+"Data do filtro", VAR D = COALESCE('tbAquecimento'[Dt_Medicao], 'tbAquecimento'[Criado]) RETURN IF(NOT ISBLANK(D), DATE(YEAR(D), MONTH(D), DAY(D))),
+"ID_Registro", 'tbAquecimento'[ID],
+"Data", COALESCE('tbAquecimento'[Dt_Medicao], 'tbAquecimento'[Criado]),
+"Hora", 'tbAquecimento'[Hr_Medicao],
+"Baia de aquecimento", 'tbAquecimento'[Baia_Aquec],
+"Baia de origem", 'tbAquecimento'[Baia],
+"Registrado em", 'tbAquecimento'[Criado],
+"ED", 'tbAquecimento'[E_D],
+"EE", 'tbAquecimento'[E_E],
+"ID", 'tbAquecimento'[I_D],
+"IE", 'tbAquecimento'[I_E],
+"CB", 'tbAquecimento'[C_B],
+"CA", 'tbAquecimento'[C_A],
+"INT", 'tbAquecimento'[INT],
+"EXT", 'tbAquecimento'[EXT],
+"Tampa", 'tbAquecimento'[Tampa]
+)
+
+// Tabela calculada BI_Historico_Enguzamento
+SELECTCOLUMNS('tbBarraBloco',
+"Id_Reforma", IF(NOT ISBLANK('tbBarraBloco'[Id_Reforma]), INT('tbBarraBloco'[Id_Reforma])),
+"Processo", "Enguzamento barra-bloco",
+"Data do filtro", VAR D = COALESCE('tbBarraBloco'[Dt_Inicio], 'tbBarraBloco'[Criado]) RETURN IF(NOT ISBLANK(D), DATE(YEAR(D), MONTH(D), DAY(D))),
+"ID_Registro", 'tbBarraBloco'[ID],
+"Conjunto", 'tbBarraBloco'[Conjunto_Barra_Bloco],
+"Data inicial", 'tbBarraBloco'[Dt_Inicio],
+"Hora inicial", 'tbBarraBloco'[Hr_Inicio],
+"Data final", 'tbBarraBloco'[Dt_Final],
+"Hora final", 'tbBarraBloco'[Hr_Final],
+"Bloco de fundo", 'tbBarraBloco'[Bloco_Fundo],
+"Lote do bloco", 'tbBarraBloco'[Bloco_Fundo_Lote],
+"Barra", 'tbBarraBloco'[Barra],
+"Lote da barra", 'tbBarraBloco'[Barra_Lote],
+"Fornecedor de gusa", 'tbBarraBloco'[Fornecedor_Guza],
+"Temperatura da barra", 'tbBarraBloco'[Temp_Barra],
+"Temperatura do topo", 'tbBarraBloco'[Temp_Topo_Blocos],
+"Temperatura da base", 'tbBarraBloco'[Temp_Base_Blocos],
+"Temperatura do metal", 'tbBarraBloco'[Temp_Metal],
+"Registrado em", 'tbBarraBloco'[Criado]
+)
+
+// BI_Historico_Movimentacoes[Ciclo da reforma]
+RELATED('BI_Reforma'[Ciclo da reforma])
+
+// Tabela calculada BI_Historico_Movimentacoes
+SELECTCOLUMNS(FILTER('BI_Eventos', 'BI_Eventos'[Evento] IN {"Primeira medição térmica registrada", "Envio ao aquecimento informado", "Carregamento no forno informado", "Consolidação sem data informada"}),
+"Id_Reforma", IF(NOT ISBLANK('BI_Eventos'[Id_Reforma]), INT('BI_Eventos'[Id_Reforma])),
+"Processo", "Movimentações",
+"Data do filtro", VAR D = 'BI_Eventos'[Data_Referencia] RETURN IF(NOT ISBLANK(D), DATE(YEAR(D), MONTH(D), DAY(D))),
+"ID_Registro", 'BI_Eventos'[ID_Origem],
+"Data", 'BI_Eventos'[Data_Referencia],
+"Origem da data", 'BI_Eventos'[Origem_Data],
+"Evento", 'BI_Eventos'[Evento],
+"Baia", 'BI_Eventos'[Baia],
+"Destino", 'BI_Eventos'[Baia_Destino],
+"Registrado em", 'BI_Eventos'[Gravado_Em],
+"Observações", 'BI_Eventos'[Observacao]
+)
+
+// Tabela calculada BI_Historico_Consolidacao
+SELECTCOLUMNS(
+    GENERATE('tbConsolidado', UNION(ROW("__Item", "Tijolo isolante", "__Valor", IF(LEN('tbConsolidado'[Tijolo_Isolante]) > 0, 'tbConsolidado'[Tijolo_Isolante], "Não informado")),
+ROW("__Item", "Tijolo semi-isolante", "__Valor", IF(LEN('tbConsolidado'[Tijolo_Semi_Isolante]) > 0, 'tbConsolidado'[Tijolo_Semi_Isolante], "Não informado")),
+ROW("__Item", "Tijolo refratário", "__Valor", IF(LEN('tbConsolidado'[Tijolo_Refratario]) > 0, 'tbConsolidado'[Tijolo_Refratario], "Não informado")),
+ROW("__Item", "Bloco de fundo", "__Valor", IF(LEN('tbConsolidado'[Bloco_Fundo]) > 0, 'tbConsolidado'[Bloco_Fundo], "Não informado")),
+ROW("__Item", "Cimento de assentamento", "__Valor", IF(LEN('tbConsolidado'[Cimento_Assentamento]) > 0, 'tbConsolidado'[Cimento_Assentamento], "Não informado")),
+ROW("__Item", "Cimento isolante", "__Valor", IF(LEN('tbConsolidado'[Cimento_Isolante]) > 0, 'tbConsolidado'[Cimento_Isolante], "Não informado")),
+ROW("__Item", "Cimento aluminoso", "__Valor", IF(LEN('tbConsolidado'[Cimento_Aluminoso]) > 0, 'tbConsolidado'[Cimento_Aluminoso], "Não informado")),
+ROW("__Item", "Bloco lateral", "__Valor", IF(LEN('tbConsolidado'[Bloco_Lateral]) > 0, 'tbConsolidado'[Bloco_Lateral], "Não informado")),
+ROW("__Item", "Concreto do bloco", "__Valor", IF(LEN('tbConsolidado'[Concreto_Bloco]) > 0, 'tbConsolidado'[Concreto_Bloco], "Não informado")),
+ROW("__Item", "Chamote", "__Valor", IF(LEN('tbConsolidado'[Chamote]) > 0, 'tbConsolidado'[Chamote], "Não informado")),
+ROW("__Item", "Lã de rocha", "__Valor", IF(LEN('tbConsolidado'[La_Rocha]) > 0, 'tbConsolidado'[La_Rocha], "Não informado")),
+ROW("__Item", "Pasta catódica", "__Valor", IF(LEN('tbConsolidado'[Pasta_Catodica]) > 0, 'tbConsolidado'[Pasta_Catodica], "Não informado")),
+ROW("__Item", "Tipo de revestimento", "__Valor", IF(LEN('tbConsolidado'[Tipo_Revestimento]) > 0, 'tbConsolidado'[Tipo_Revestimento], "Não informado")),
+ROW("__Item", "Tipo de aquecimento", "__Valor", IF(LEN('tbConsolidado'[Tipo_Aquecimento]) > 0, 'tbConsolidado'[Tipo_Aquecimento], "Não informado")),
+ROW("__Item", "Anodo", "__Valor", IF(LEN('tbConsolidado'[Anodo]) > 0, 'tbConsolidado'[Anodo], "Não informado")),
+ROW("__Item", "Enguzamento", "__Valor", IF(LEN('tbConsolidado'[Enguzamento]) > 0, 'tbConsolidado'[Enguzamento], "Não informado")),
+ROW("__Item", "Finalizado", "__Valor", IF(ISBLANK('tbConsolidado'[Finalizado]), "Não informado", SWITCH('tbConsolidado'[Finalizado], 1, "Sim", 0, "Não", "Não informado"))))),
+    "Id_Reforma", IF(NOT ISBLANK('tbConsolidado'[Id_Reforma]), INT('tbConsolidado'[Id_Reforma])),
+    "ID_Registro", 'tbConsolidado'[ID],
+    "Processo", "Consolidação da montagem",
+    "Data do filtro", VAR D = 'tbConsolidado'[Criado] RETURN IF(NOT ISBLANK(D), DATE(YEAR(D), MONTH(D), DAY(D))),
+    "Data", 'tbConsolidado'[Criado],
+    "Parâmetro", [__Item], "Dado registrado", [__Valor],
+    "Envio ao aquecimento", 'tbConsolidado'[Dt_Carregamento_Aquec],
+    "Carregamento no forno", 'tbConsolidado'[Dt_Carregamento_Forno],
+    "Baia de origem", 'tbConsolidado'[Baia],
+    "Baia de aquecimento", 'tbConsolidado'[Baia_Aquec]
+)
+
+// tbVazamentos[Rel_Remendo]
+var CabAInt = SEARCH("CabAInt",[Cd_Lado],1,BLANK())
+var CabBInt = SEARCH("CabBInt",[Cd_Lado],1,BLANK())
+var CabAExt = SEARCH("CabAExt",[Cd_Lado],1,BLANK())
+var CabBExt = SEARCH("CabBExt",[Cd_Lado],1,BLANK())
+var lat_int = SEARCH("Int",[Cd_Lado],1,BLANK())
+var lat_ext = SEARCH("Ext",[Cd_Lado],1,BLANK())
+var lat_int2 = SEARCH("Interna",[Cd_Lado],1,BLANK())
+var lat_ext2 = SEARCH("Externa",[Cd_Lado],1,BLANK())
+var cabA = SEARCH("CabA",[Cd_Lado],1,BLANK())
+var cabB = SEARCH("CabB",[Cd_Lado],1,BLANK())
+var cabA2 = SEARCH("Cab. A",[Cd_Lado],1,BLANK())
+var cabB2 = SEARCH("Cab. B",[Cd_Lado],1,BLANK())
+return
+IF(CabAInt=1,"Lateral Interna A",IF(
+    CabBInt=1,"Lateral Interna B",IF(
+        CabAExt=1,"Lateral Externa A",IF(
+            CabBExt=1,"Lateral Externa B",IF(
+                lat_int=1 || lat_int2,"Lateral Interna",IF(
+                    lat_ext=1 || lat_ext2,"Lateral Externa",IF(
+                        CabA=1 || cabA2,"Cab. A",IF(
+                            CabB=1 || cabB2,"Cab. B"))))))))
+
+// tbVazamentos[Partida]
+var forno = [Cd_Forno]
+var dt_ocor = [Dt_Ocorrencia]
+RETURN
+CALCULATE(MAX('tbVazamentos'[Dt_Ocorrencia]),FILTER(ALL('tbVazamentos'),  
+        'tbVazamentos'[Cd_Forno]=forno &&
+        'tbVazamentos'[Ds_Ocorrencia]="Partiu" &&
+        'tbVazamentos'[Dt_Ocorrencia] <= dt_ocor))
+
+// tbStatusFornos[Ligado]
+IF(tbStatusFornos[Ligada]=TRUE(),1,0)
+
+// tbStatusFornos[Ult_Dt_Desligado]
+var vData = 'tbStatusFornos'[Dt]
+var vForno = 'tbStatusFornos'[Forno]
+return
+IF(tbStatusFornos[Ligado]=0,
+        CALCULATE(
+            MAX('tbStatusFornos'[Dt]),
+            FILTER(
+                ALL('tbStatusFornos'),
+                vData > 'tbStatusFornos'[Dt] &&
+                vForno = 'tbStatusFornos'[Forno] &&
+                tbStatusFornos[Ligado] = 1
+            )
+        ))
+
+// tbStatusFornos[contagem]
+var ultdesl = [Ult_Dt_Desligado]
+var forno = [Forno]
+return
+COUNTROWS(FILTER('tbStatusFornos','tbStatusFornos'[Ult_Dt_Desligado]=ultdesl && 'tbStatusFornos'[Ult_Dt_Desligado]<>BLANK() && 'tbStatusFornos'[Forno]=forno))
+
+// tbStatusFornos[desl]
+IF(tbStatusFornos[contagem]>1,1,0)
+
+// tbStatusFornos[BI_FornoChave]
+VAR N = IFERROR(VALUE('tbStatusFornos'[Forno]),BLANK()) RETURN IF(NOT ISBLANK(N) && N=INT(N),N,BLANK())
+
+// tbStatusFornos[Data registrada]
+DATE(YEAR('tbStatusFornos'[Dt]),MONTH('tbStatusFornos'[Dt]),DAY('tbStatusFornos'[Dt]))
+
+// dCalendario_Painel[Ano]
+YEAR('dCalendario_Painel'[Date])
+
+// dCalendario_Painel[Mês]
+MONTH('dCalendario_Painel'[Date])
+
+// dCalendario_Painel[Semana]
+WEEKNUM('dCalendario_Painel'[Date])
+
+// dCalendario_Painel[Dia]
+DAY('dCalendario_Painel'[Date])
+
+// dCalendario_Painel[Layout]
+IF(DATEDIFF(dCalendario_Painel[Date],NOW(),MONTH)>=12,0,1)
+
+// dCalendario_Painel[AnoMes]
+FORMAT('dCalendario_Painel'[Date],"yyyy-MM")
+
+// Tabela calculada dCalendario_Painel
+VAR Datas = FILTER(UNION(
+SELECTCOLUMNS('tbStatusFornos',"D",'tbStatusFornos'[Dt]),
+SELECTCOLUMNS('tbReforma',"D",'tbReforma'[Liberar_Aquec]),
+SELECTCOLUMNS('tbRemendo',"D",'tbRemendo'[Data_Entregue]),
+SELECTCOLUMNS('tbAnel',"D",'tbAnel'[Liberar_Aquec]),
+SELECTCOLUMNS('tbRaspagem',"D",'tbRaspagem'[Liberar_Aquec]),
+SELECTCOLUMNS('tbVazamentos',"D",'tbVazamentos'[Dt_Ocorrencia]),
+SELECTCOLUMNS('ProgramacaoAnual',"D",'ProgramacaoAnual'[Data])
+),NOT ISBLANK([D]))
+VAR Inicio = COALESCE(MINX(Datas,[D]),TODAY())
+VAR Fim = MAX(COALESCE(MAXX(Datas,[D]),TODAY()),TODAY())
+RETURN CALENDAR(DATE(YEAR(Inicio),1,1),DATE(YEAR(Fim),12,31))
+
+// Grupos[Qtd_Dias_Desligado]
+var forno = Grupos[Forno]
+var ultima_data = CALCULATE(MAX('tbStatusFornos'[Dt]),'tbStatusFornos'[VPlaca]<>0 || tbStatusFornos[VPlaca] <> BLANK(),'tbStatusFornos'[Dt]<=TODAY())
+return
+CALCULATE(DATEDIFF(ultima_data,TODAY()-1,DAY),'Grupos'[Forno]=forno)
+
+// Grupos[Desligado]
+if(Grupos[Qtd_Dias_Desligado]>1,"Desligado","Ligado")
+
+// Grupos[Vida]
+DATEDIFF(CALCULATE(MAX(tbVazamentos[Dt_Ocorrencia]),'tbVazamentos'[Ds_Ocorrencia]="Partiu"),TODAY(),DAY)
+
+// Grupos[Data_Deslig]
+IF('Grupos'[Desligado]="Desligado",
+CALCULATE(MAX('tbStatusFornos'[Dt]),'tbStatusFornos'[VPlaca]<>0 || tbStatusFornos[VPlaca] <> BLANK(),'tbStatusFornos'[Dt]<=TODAY()),BLANK())
+
+// dCalendario_Painel_Hierarquia[Ano]
+YEAR([Date])
+
+// dCalendario_Painel_Hierarquia[MonthNo]
+MONTH([Date])
+
+// dCalendario_Painel_Hierarquia[Mês]
+FORMAT([Date], "MMMM")
+
+// dCalendario_Painel_Hierarquia[QuarterNo]
+INT(([MonthNo] + 2) / 3)
+
+// dCalendario_Painel_Hierarquia[Trimestre]
+"Trim " & [QuarterNo]
+
+// dCalendario_Painel_Hierarquia[Dia]
+DAY([Date])
+
+// Tabela calculada dCalendario_Painel_Hierarquia
+Calendar(Date(Year(MIN('dCalendario_Painel'[Date])), 1, 1), Date(Year(MAX('dCalendario_Painel'[Date])), 12, 31))
+
+// tbRevestimentos[Bloco_Anterior]
+VAR forno = [Forno]
+var ident = [Id]
+return
+CALCULATE(MAX([Bloco_Fundo]), FILTER(ALL(tbRevestimentos),[Id]<ident && [Forno]=forno))
+
+// tbRevestimentos[VidaDesligMateriais]
+RELATED(tbReforma[VidaMateriais])
+
+// tbRevestimentos[MotivoDesligMateriais]
+RELATED(tbReforma[MotivoDesligMateriais])
+
+// tbRevestimentos[FaixaVidaDesligMat]
+RELATED(tbReforma[FaixaVidaDesligMat])
+
+// tbRevestimentos[Ligado]
+RELATED(tbReforma[Ligado])
+
+// tbRevestimentos[DataDesligMateriais]
+RELATED('tbReforma'[DataDesligMateriais])
+
+// tbRevestimentos[Vida atual dos materiais]
+VAR F = 'tbRevestimentos'[Forno]
+VAR I = 'tbRevestimentos'[Id]
+VAR Ultimo = MAXX(FILTER(ALL('tbReforma'[Forno],'tbReforma'[Id],'tbReforma'[Status]),'tbReforma'[Forno]=F && TRIM('tbReforma'[Status])<>"Cancelado"),'tbReforma'[Id])
+VAR Estado = LOOKUPVALUE('Grupos'[Desligado],'Grupos'[Forno],F)
+VAR Vida = LOOKUPVALUE('Grupos'[Vida],'Grupos'[Forno],F)
+RETURN IF(I=Ultimo && RELATED('tbReforma'[Status])="Concluido" && Estado="Ligado" && ISBLANK('tbRevestimentos'[DataDesligMateriais]) && Vida>=0,Vida,BLANK())
+
+// tbRevestimentos[Situação da vida dos materiais]
+SWITCH(TRUE(),NOT ISBLANK('tbRevestimentos'[DataDesligMateriais]) && NOT ISBLANK('tbRevestimentos'[VidaDesligMateriais]),"Vida encerrada",NOT ISBLANK('tbRevestimentos'[Vida atual dos materiais]),"Em operação","Sem vida disponível")
+
+// tbAnel[Dias_Anel]
+IF([Status]="Andamento" && [Data_Deslig] <> BLANK(),
+                    DATEDIFF([Data_Deslig],NOW(),DAY),0)
+
+// tbRaspagem[Dias_Raspagem]
+IF([Status]="Andamento" && [Data_Deslig] <> BLANK(),
+                    DATEDIFF([Data_Deslig],NOW(),DAY),0)
+
+// tbReforma[Anodo]
+CALCULATE(MAX('tbRevestimentos'[Anodo]))
+
+// tbReforma[Dias_Reforma]
+IF([Status]="Andamento" && [Data_Deslig] <> BLANK(),
+                    DATEDIFF([Data_Deslig],NOW(),DAY),0)
+
+// tbReforma[FaixaVidaDesligMat]
+IF([VidaMateriais]<1000,blank(),
+ROUND ( [VidaMateriais] / 100,0) * 100)
+
+// tbReforma[VidaMateriais]
+var forno = [Forno]
+var ident = [Id]
+var prox_id = CALCULATE(MIN([Id]),FILTER(ALL(tbReforma),tbReforma[Forno]=forno && tbReforma[Id]>ident && TRIM(tbReforma[Status])<>"Cancelado"))
+return
+CALCULATE(MAX([VidaDesl]),FILTER(ALL(tbReforma),tbReforma[Forno]=forno && tbReforma[Id]=prox_id))
+
+// tbReforma[MotivoDesligMateriais]
+var forno = [Forno]
+var ident = [Id]
+var prox_id = CALCULATE(MIN([Id]),FILTER(ALL(tbReforma),tbReforma[Forno]=forno && tbReforma[Id]>ident && TRIM(tbReforma[Status])<>"Cancelado"))
+return
+CALCULATE(MAX([Motivo]),FILTER(ALL(tbReforma),tbReforma[Forno]=forno && tbReforma[Id]=prox_id))
+
+// tbReforma[Ligado]
+IF(
+    ISBLANK([VidaMateriais]),
+    "Ligado",
+    [VidaMateriais] & ""
+)
+
+// tbReforma[DataDesligMateriais]
+var forno = [Forno]
+var ident = [Id]
+var prox_id = CALCULATE(MIN([Id]),FILTER(ALL(tbReforma),tbReforma[Forno]=forno && tbReforma[Id]>ident && TRIM(tbReforma[Status])<>"Cancelado"))
+return
+CALCULATE(MAX([Data_Deslig]),FILTER(ALL(tbReforma),tbReforma[Forno]=forno && tbReforma[Id]=prox_id))
+
+// tbRemendo[Dias_Remendo]
+IF([Status]="Andamento" && [Data_Deslig] <> BLANK(),
+                    DATEDIFF([Data_Deslig],NOW(),DAY),0)
+
+// Consolidado[MaxVazamento]
+MAXX(FILTER(tbVazamentos, tbVazamentos[Cd_Forno] = Consolidado[Cd_Forno] && tbVazamentos[Ds_Ocorrencia] = "Vazou"), tbVazamentos[Dt_Ocorrencia])
+
+// Consolidado[MaxRemendo]
+MAXX(FILTER(tbVazamentos, tbVazamentos[Cd_Forno] = Consolidado[Cd_Forno] && tbVazamentos[Ds_Ocorrencia] = "Remendou"), tbVazamentos[Dt_Ocorrencia])
+
+// Consolidado[MaxPartida]
+MAXX(FILTER(tbVazamentos, tbVazamentos[Cd_Forno] = Consolidado[Cd_Forno] && tbVazamentos[Ds_Ocorrencia] = "Partiu"), tbVazamentos[Dt_Ocorrencia])
+
+// Consolidado[MaxInfiltra]
+MAXX(FILTER(tbVazamentos, tbVazamentos[Cd_Forno] = Consolidado[Cd_Forno] && tbVazamentos[Ds_Ocorrencia] = "Infiltrou"), tbVazamentos[Dt_Ocorrencia])
+
+// Consolidado[MaxAnel]
+MAXX(FILTER(tbVazamentos, tbVazamentos[Cd_Forno] = Consolidado[Cd_Forno] && tbVazamentos[Ds_Ocorrencia] = "Anel Monolítico"), tbVazamentos[Dt_Ocorrencia])
+
+// Consolidado[Nunca_vazados]
+IF(Consolidado[MaxPartida]>Consolidado[MaxVazamento],"Não Vazou", "Já Vazou")
+
+// Consolidado[StatusVazamento]
+IF(OR(OR(Consolidado[MaxVazamento] < Consolidado[MaxPartida], Consolidado[MaxVazamento] < Consolidado[MaxRemendo]),Consolidado[MaxVazamento] < Consolidado[MaxAnel]), "Integro", "Não Integro")
+
+// Consolidado[SomaStatusVaz]
+if('Consolidado'[StatusVazamento]="Integro",2,1)
+
+// Consolidado[SomaNunca_vazados]
+if('Consolidado'[Nunca_vazados]="Não Vazou",1,0)
+
+// Consolidado[SomaStatus]
+'Consolidado'[SomaStatusVaz]+'Consolidado'[SomaNunca_vazados]
+
+// Consolidado[Sala]
+MAXX(FILTER(tbVazamentos, tbVazamentos[Cd_Forno] = Consolidado[Cd_Forno]), tbVazamentos[Ds_Sala])
+
+// Consolidado[Nome_Status]
+SWITCH(Consolidado[SomaStatus],1,"Vazado Não Remendado",2,"Remendado",3,"Não Vazado")
+
+// Consolidado[Sala_Cons]
+IF('Consolidado'[Sala]="S05" && 'Consolidado'[Cd_Forno] <=1100, "S05A",
+                    IF('Consolidado'[Sala]="S05" && 'Consolidado'[Cd_Forno] > 1100, "S05B",
+                    'Consolidado'[Sala]))
+
+// Consolidado[Vida]
+DATEDIFF('Consolidado'[MaxPartida],NOW(),DAY)
+
+// Consolidado[Vazamento_menor_2000]
+IF('Consolidado'[SomaStatus]=1 && Consolidado[Vida]<=2000,1)
+
+// Consolidado[Faixa_Vida]
+SWITCH(TRUE(),'Consolidado'[Vida]<=500,"1. d <= 500",'Consolidado'[Vida]<=1000 && 'Consolidado'[Vida]>500,"2. 500 < d <= 1000",'Consolidado'[Vida]<=1500 && 'Consolidado'[Vida]>1000,"3. 1000 < d <= 1500",'Consolidado'[Vida]<=2000 && 'Consolidado'[Vida]>1500,"4. 1500 < d <= 2000",'Consolidado'[Vida]<=2500 && 'Consolidado'[Vida]>2000,"5. 2000 < d <= 2500",'Consolidado'[Vida]>2500,"6. d > 2500")
+
+// Consolidado[Vaz > 2800d]
+IF(Consolidado[Vida]>2800,1,0)
+
+// Consolidado[Forno_Txt]
+Consolidado[Cd_Forno]
+
+// Tabela calculada Consolidado
+DISTINCT(tbVazamentos[Cd_Forno])
