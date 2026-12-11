@@ -4,6 +4,8 @@ Relatório em **Power BI** pra acompanhar a reforma do revestimento dos fornos d
 
 > Versão de portfólio. Desenvolvi o **relatório**; o app de lançamentos que alimenta parte dos dados não é meu e não está aqui. Nomes, endereços e fontes de dados foram trocados ou removidos. Nas imagens, a marca da empresa foi borrada.
 
+**In English:** Power BI report to track furnace lining rebuilds: what is in each bay, the stage and duration of each rebuild, heating and cooling measurements, and lining life after restart. It brings the app's SharePoint lists, the SQL history and a planning spreadsheet into one model. I built the report; the entry app is not mine. Portfolio version: names, data sources and data were replaced or removed.
+
 ![Duração registrada](assets/screenshots/01-duracao-registrada.png)
 
 ## O desafio técnico
