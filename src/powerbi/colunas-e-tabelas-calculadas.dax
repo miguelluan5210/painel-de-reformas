@@ -700,7 +700,7 @@ IF(tbStatusFornos[Ligado]=0,
 var ultdesl = [Ult_Dt_Desligado]
 var forno = [Forno]
 return
-COUNTROWS(FILTER('tbStatusFornos','tbStatusFornos'[Ult_Dt_Desligado]=ultdesl && 'tbStatusFornos'[Ult_Dt_Desligado]<>BLANK() && 'tbStatusFornos'[Forno]=forno))
+IF(NOT ISBLANK(ultdesl), COUNTROWS(FILTER('tbStatusFornos','tbStatusFornos'[Ult_Dt_Desligado]=ultdesl && 'tbStatusFornos'[Ult_Dt_Desligado]<>BLANK() && 'tbStatusFornos'[Forno]=forno)))
 
 // tbStatusFornos[desl]
 IF(tbStatusFornos[contagem]>1,1,0)
@@ -758,6 +758,10 @@ DATEDIFF(CALCULATE(MAX(tbVazamentos[Dt_Ocorrencia]),'tbVazamentos'[Ds_Ocorrencia
 // Grupos[Data_Deslig]
 IF('Grupos'[Desligado]="Desligado",
 CALCULATE(MAX('tbStatusFornos'[Dt]),'tbStatusFornos'[VPlaca]<>0 || tbStatusFornos[VPlaca] <> BLANK(),'tbStatusFornos'[Dt]<=TODAY()),BLANK())
+
+// Grupos[Sala_Painel]
+// S7, S5A e S5B viram S07 e S05
+"S0" & LEFT(SUBSTITUTE(SUBSTITUTE('Grupos'[Sala], "S", ""), "0", ""), 1)
 
 // dCalendario_Painel_Hierarquia[Ano]
 YEAR([Date])
@@ -921,3 +925,502 @@ Consolidado[Cd_Forno]
 
 // Tabela calculada Consolidado
 DISTINCT(tbVazamentos[Cd_Forno])
+
+// Tabela calculada BI_Parametros
+DATATABLE("Parametro",STRING,"Valor",DOUBLE,"Explicacao",STRING,{
+    {"Limite da fila",2800,"Dias desde a partida. Passou disso, o forno entra na fila de reforma"},
+    {"Ferro alto",3,"Quantas vezes a média da sala"},
+    {"Baia sem lançamento",14,"Dias sem lançar nada no app pra baia aparecer como parada"},
+    {"Limite cedo",2000,"Vazou com menos dias q isso conta como vazamento cedo"},
+    {"Vagas de baia",14,"Baias de revestimento (A1 a A7 e B1 a B7)"}
+})
+
+// Tabela calculada BI_Salas
+DATATABLE("Sala",STRING,"Ordem",INTEGER,{{"S02",2},{"S03",3},{"S04",4},{"S05",5},{"S06",6},{"S07",7}})
+
+// Tabela calculada BI_Filtro_Sala
+DATATABLE("Opcao",STRING,"Ordem",INTEGER,"Sala",STRING,{
+    {"Todas",0,"S02"},{"Todas",0,"S03"},{"Todas",0,"S04"},{"Todas",0,"S05"},{"Todas",0,"S06"},{"Todas",0,"S07"},
+    {"S02",2,"S02"},{"S03",3,"S03"},{"S04",4,"S04"},{"S05",5,"S05"},{"S06",6,"S06"},{"S07",7,"S07"}
+})
+
+// Tabela calculada BI_Meses
+// Ordem 0 = mês atual. De -12 a -1 são os 12 meses fechados
+VAR Hoje = CONVERT(INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0)), DATETIME)
+RETURN SELECTCOLUMNS(
+    GENERATESERIES(-24, 12),
+    "Mes", EOMONTH(Hoje, [Value] - 1) + 1,
+    "Rotulo", FORMAT(EOMONTH(Hoje, [Value]), "mmm/yy"),
+    "Curto", FORMAT(EOMONTH(Hoje, [Value]), "mmm"),
+    "Ordem", [Value],
+    "Janela", SWITCH(TRUE(), [Value] = 0, "Mês atual", [Value] > 0, "Futuro", [Value] >= -12, "12 meses fechados", "Ano antes"),
+    "Fim", EOMONTH(Hoje, [Value])
+)
+
+// Tabela calculada BI_Partidas
+VAR P = DISTINCT(SELECTCOLUMNS(
+    FILTER('tbVazamentos', 'tbVazamentos'[Ds_Ocorrencia] = "Partiu" && NOT ISBLANK('tbVazamentos'[Dt_Ocorrencia])),
+    "Forno", 'tbVazamentos'[Cd_Forno] + 0,
+    "Sala", RELATED('Grupos'[Sala_Painel]),
+    "Data", INT('tbVazamentos'[Dt_Ocorrencia])
+))
+VAR A = ADDCOLUMNS(P,
+    "Ant", VAR F1 = [Forno] VAR D1 = [Data] RETURN MAXX(FILTER(P, [Forno] = F1 && [Data] < D1), [Data]),
+    "Pro", VAR F1 = [Forno] VAR D1 = [Data] RETURN MINX(FILTER(P, [Forno] = F1 && [Data] > D1), [Data]))
+RETURN SELECTCOLUMNS(A,
+    "Forno", [Forno],
+    "Sala", [Sala],
+    "Data", CONVERT([Data], DATETIME),
+    "Anterior", IF(NOT ISBLANK([Ant]), CONVERT([Ant], DATETIME)),
+    "Proxima", IF(NOT ISBLANK([Pro]), CONVERT([Pro], DATETIME)),
+    // dia em q desligou pra reforma. Depois disso o forno não tá mais rodando, então não conta como vida
+    "Desligou", VAR F2 = [Forno] VAR D2 = [Data] VAR N2 = IF(ISBLANK([Pro]), 999999, [Pro]) RETURN MAXX(FILTER('tbReforma', 'tbReforma'[Forno] + 0 = F2 && TRIM('tbReforma'[Status]) <> "Cancelado" && NOT ISBLANK('tbReforma'[Data_Deslig]) && INT('tbReforma'[Data_Deslig]) > D2 && INT('tbReforma'[Data_Deslig]) <= N2), 'tbReforma'[Data_Deslig]),
+    "Vida_Anterior", IF(NOT ISBLANK([Ant]), [Data] - [Ant])
+)
+
+// Tabela calculada BI_Intervencoes
+// partida da reforma: a primeira partida lançada nas ocorrências, de 2 dias antes até 60 dias depois de liberar.
+// o campo Partida da tbReforma só entra quando não acho nada, pq em 2026 ele quase não foi preenchido
+VAR Rfm = ADDCOLUMNS(
+    FILTER('tbReforma', TRIM('tbReforma'[Status]) = "Concluido"),
+    "@s", RELATED('Grupos'[Sala_Painel]),
+    "@pt", VAR F1 = 'tbReforma'[Forno] + 0 VAR L1 = INT('tbReforma'[Liberar_Aquec])
+           RETURN COALESCE(MINX(FILTER('BI_Partidas', NOT ISBLANK(L1) && 'BI_Partidas'[Forno] = F1 && 'BI_Partidas'[Data] >= L1 - 2 && 'BI_Partidas'[Data] <= L1 + 60), INT('BI_Partidas'[Data])), IF(NOT ISBLANK('tbReforma'[Partida]), INT('tbReforma'[Partida])))
+)
+VAR U = UNION(
+    SELECTCOLUMNS(Rfm, "Tipo", "Reforma", "Id", 'tbReforma'[Id], "Forno", 'tbReforma'[Forno] + 0, "Sala", [@s], "Fim", INT('tbReforma'[Liberar_Aquec]), "Emergencial", IF('tbReforma'[Tipo] = "Emergencial", 1, 0), "Motivo", 'tbReforma'[Motivo], "Desl", IF(NOT ISBLANK('tbReforma'[Data_Deslig]), INT('tbReforma'[Data_Deslig])), "Pt", [@pt], "Vida", 'tbReforma'[VidaDesl]),
+    SELECTCOLUMNS(FILTER(Rfm, 'tbReforma'[Anodo] = "BACINELA"), "Tipo", "Bacinela", "Id", 'tbReforma'[Id], "Forno", 'tbReforma'[Forno] + 0, "Sala", [@s], "Fim", INT('tbReforma'[Liberar_Aquec]), "Emergencial", IF('tbReforma'[Tipo] = "Emergencial", 1, 0), "Motivo", 'tbReforma'[Motivo], "Desl", IF(NOT ISBLANK('tbReforma'[Data_Deslig]), INT('tbReforma'[Data_Deslig])), "Pt", [@pt], "Vida", 'tbReforma'[VidaDesl]),
+    SELECTCOLUMNS(FILTER('tbRemendo', TRIM('tbRemendo'[Status]) = "Concluido"), "Tipo", "Remendo", "Id", 'tbRemendo'[Id], "Forno", 'tbRemendo'[Forno] + 0, "Sala", RELATED('Grupos'[Sala_Painel]), "Fim", INT('tbRemendo'[Data_Entregue]), "Emergencial", IF('tbRemendo'[Tipo] = "Emergencial", 1, 0), "Motivo", 'tbRemendo'[Motivo], "Desl", IF(NOT ISBLANK('tbRemendo'[Data_Deslig]), INT('tbRemendo'[Data_Deslig])), "Pt", IF(FALSE(), 0), "Vida", 'tbRemendo'[VidaDesl]),
+    SELECTCOLUMNS(FILTER('tbRaspagem', TRIM('tbRaspagem'[Status]) = "Concluido"), "Tipo", "Raspagem", "Id", 'tbRaspagem'[Id], "Forno", 'tbRaspagem'[Forno] + 0, "Sala", RELATED('Grupos'[Sala_Painel]), "Fim", INT('tbRaspagem'[Liberar_Aquec]), "Emergencial", IF('tbRaspagem'[Tipo] = "Emergencial", 1, 0), "Motivo", 'tbRaspagem'[Motivo], "Desl", IF(NOT ISBLANK('tbRaspagem'[Data_Deslig]), INT('tbRaspagem'[Data_Deslig])), "Pt", IF(FALSE(), 0), "Vida", 'tbRaspagem'[VidaDesl]),
+    SELECTCOLUMNS(FILTER('tbAnel', TRIM('tbAnel'[Status]) = "Concluido"), "Tipo", "Anel", "Id", 'tbAnel'[Id], "Forno", 'tbAnel'[Forno] + 0, "Sala", RELATED('Grupos'[Sala_Painel]), "Fim", INT('tbAnel'[Liberar_Aquec]), "Emergencial", IF('tbAnel'[Tipo] = "Emergencial", 1, 0), "Motivo", 'tbAnel'[Motivo], "Desl", IF(NOT ISBLANK('tbAnel'[Data_Deslig]), INT('tbAnel'[Data_Deslig])), "Pt", IF(FALSE(), 0), "Vida", 'tbAnel'[VidaDesl])
+)
+RETURN SELECTCOLUMNS(FILTER(U, [Fim] > 0),
+    "Tipo", [Tipo], "Id", [Id], "Forno", [Forno], "Sala", [Sala],
+    "Data", CONVERT([Fim], DATETIME),
+    "Mes", DATE(YEAR(CONVERT([Fim], DATETIME)), MONTH(CONVERT([Fim], DATETIME)), 1),
+    "Emergencial", [Emergencial],
+    "Motivo", SWITCH(TRUE(), LEN(TRIM([Motivo])) < 2, "Sem motivo", [Motivo] = "Baixa eficiencia", "Baixa eficiência", [Motivo] = "REFORMA", "Reforma", [Motivo] = "Problema Anodo", "Problema no anodo", TRIM([Motivo])),
+    "Desligou", IF(NOT ISBLANK([Desl]), CONVERT([Desl], DATETIME)),
+    "Partiu", IF(NOT ISBLANK([Pt]), CONVERT([Pt], DATETIME)),
+    "Dias_Parado", VAR X = IF([Tipo] IN {"Reforma", "Bacinela"}, [Pt], [Fim]) RETURN IF(NOT ISBLANK(X) && NOT ISBLANK([Desl]) && X >= [Desl], X - [Desl]),
+    "Dias_Liberar", IF(NOT ISBLANK([Desl]) && [Fim] >= [Desl], [Fim] - [Desl]),
+    "Dias_Partir", IF(NOT ISBLANK([Pt]), [Pt] - [Fim]),
+    "Vida", IF([Vida] > 0, [Vida])
+)
+
+// Tabela calculada BI_Pontos_Cuba
+DATATABLE("Ponto",STRING,"Ordem",INTEGER,"Lado",STRING,"Linha",INTEGER,"Recuo",INTEGER,"Coluna",INTEGER,{
+    {"Int1",1,"Lado interno",0,3,1}, {"Int2",2,"Lado interno",0,3,2}, {"Int3",3,"Lado interno",0,3,3},
+    {"Int4",4,"Lado interno",0,3,4}, {"Int5",5,"Lado interno",0,3,5}, {"Int6",6,"Lado interno",0,3,6},
+    {"CabAInt1",7,"Cabeceira A",1,2,0}, {"CabAInt2",8,"Cabeceira A",2,1,0}, {"CabA1",9,"Cabeceira A",3,0,0},
+    {"CabA2",10,"Cabeceira A",4,0,0}, {"CabA3",11,"Cabeceira A",5,0,0}, {"CabAExt2",12,"Cabeceira A",6,1,0},
+    {"CabAExt1",13,"Cabeceira A",7,2,0}, {"CabBInt1",14,"Cabeceira B",1,-2,7}, {"CabBInt2",15,"Cabeceira B",2,-1,7},
+    {"CabB1",16,"Cabeceira B",3,0,7}, {"CabB2",17,"Cabeceira B",4,0,7}, {"CabB3",18,"Cabeceira B",5,0,7},
+    {"CabBExt2",19,"Cabeceira B",6,-1,7}, {"CabBExt1",20,"Cabeceira B",7,-2,7}, {"Ext1",21,"Lado externo",8,3,1},
+    {"Ext2",22,"Lado externo",8,3,2}, {"Ext3",23,"Lado externo",8,3,3}, {"Ext4",24,"Lado externo",8,3,4},
+    {"Ext5",25,"Lado externo",8,3,5}, {"Ext6",26,"Lado externo",8,3,6}
+})
+
+// Tabela calculada BI_Ocorrencias
+SELECTCOLUMNS(
+    FILTER('tbVazamentos', 'tbVazamentos'[Ds_Ocorrencia] IN {"Vazou", "Infiltrou"} && NOT ISBLANK('tbVazamentos'[Dt_Ocorrencia])),
+    "Id", 'tbVazamentos'[Id],
+    "Tipo", 'tbVazamentos'[Ds_Ocorrencia],
+    "Forno", 'tbVazamentos'[Cd_Forno] + 0,
+    "Sala", RELATED('Grupos'[Sala_Painel]),
+    "Data", CONVERT(INT('tbVazamentos'[Dt_Ocorrencia]), DATETIME),
+    "Mes", DATE(YEAR('tbVazamentos'[Dt_Ocorrencia]), MONTH('tbVazamentos'[Dt_Ocorrencia]), 1),
+    "Vida", IF('tbVazamentos'[Qt_Vida] > 0, 'tbVazamentos'[Qt_Vida]),
+    "Motivo", SWITCH(TRIM('tbVazamentos'[Ds_Motivo_Vazamento]),
+        "", "Sem motivo",
+        "Em Análise", "Em análise",
+        "Falha no Controle de líquidos", "Controle de líquidos",
+        "Isolamento térmico da bacia", "Isolamento térmico",
+        "Vazamento recente (3 dias)", "Vazou de novo em 3 dias",
+        "Falha sistemática quebra cab.", "Quebra de cabeceira",
+        "Falha sistemática quebra lateral", "Quebra de lateral",
+        "Operação de anodo pendente", "Operação de anodo",
+        TRIM('tbVazamentos'[Ds_Motivo_Vazamento])),
+    "Lado", 'tbVazamentos'[Rel_Remendo],
+    "Onde", VAR L1 = SUBSTITUTE(SUBSTITUTE('tbVazamentos'[Cd_Lado], " ", ""), ";;", ";")
+            RETURN IF(CONTAINSSTRING(L1, ";"), SUBSTITUTE(IF(RIGHT(L1, 1) = ";", LEFT(L1, MAX(LEN(L1) - 1, 0)), L1), ";", ", "), 'tbVazamentos'[Cd_Lado]),
+    "Cabeceira_A12", VAR L2 = ";" & SUBSTITUTE('tbVazamentos'[Cd_Lado], " ", "") & ";" RETURN IF(CONTAINSSTRING(L2, ";CabA1;") || CONTAINSSTRING(L2, ";CabA2;"), 1, 0)
+)
+
+// Tabela calculada BI_Ocorrencia_Ponto
+VAR V = SELECTCOLUMNS(
+    FILTER('tbVazamentos', 'tbVazamentos'[Ds_Ocorrencia] = "Vazou" && LEN('tbVazamentos'[Cd_Lado]) > 3 && NOT ISBLANK('tbVazamentos'[Dt_Ocorrencia])),
+    "@i", 'tbVazamentos'[Id], "@f", 'tbVazamentos'[Cd_Forno] + 0, "@s", RELATED('Grupos'[Sala_Painel]), "@d", INT('tbVazamentos'[Dt_Ocorrencia]),
+    // com ; nas pontas pra Int1 não achar CabAInt1
+    "@l", ";" & SUBSTITUTE('tbVazamentos'[Cd_Lado], " ", "") & ";")
+RETURN SELECTCOLUMNS(
+    FILTER(CROSSJOIN(V, SELECTCOLUMNS('BI_Pontos_Cuba', "@p", 'BI_Pontos_Cuba'[Ponto])), CONTAINSSTRING([@l], ";" & [@p] & ";")),
+    "Id", [@i], "Forno", [@f], "Sala", [@s],
+    "Data", CONVERT([@d], DATETIME),
+    "Mes", DATE(YEAR(CONVERT([@d], DATETIME)), MONTH(CONVERT([@d], DATETIME)), 1),
+    "Ponto", [@p]
+)
+
+// Tabela calculada BI_Parados_Dia
+VAR Dias = SELECTCOLUMNS(
+    FILTER('tbStatusFornos', 'tbStatusFornos'[Ligado] = 0 && 'tbStatusFornos'[BI_FornoChave] IN DISTINCT('Consolidado'[Cd_Forno])),
+    "Forno", 'tbStatusFornos'[BI_FornoChave], "Sala", RELATED('Grupos'[Sala_Painel]), "Dia", INT('tbStatusFornos'[Dt]))
+VAR Primeiro = MINX(Dias, [Dia])
+// serviço q explica o dia parado: reforma ganha de remendo, q ganha de raspagem, q ganha de anel
+VAR Bruto = UNION(
+    SELECTCOLUMNS(FILTER('tbReforma', TRIM('tbReforma'[Status]) <> "Cancelado" && NOT ISBLANK('tbReforma'[Data_Deslig])), "F", 'tbReforma'[Forno] + 0, "Ini", INT('tbReforma'[Data_Deslig]),
+        "Fim", VAR F1 = 'tbReforma'[Forno] + 0 VAR L1 = INT('tbReforma'[Liberar_Aquec]) RETURN COALESCE(MINX(FILTER('BI_Partidas', NOT ISBLANK(L1) && 'BI_Partidas'[Forno] = F1 && 'BI_Partidas'[Data] >= L1 - 2 && 'BI_Partidas'[Data] <= L1 + 60), INT('BI_Partidas'[Data])), IF(NOT ISBLANK('tbReforma'[Partida]), INT('tbReforma'[Partida])), L1), "Causa", "Reforma", "Ordem", 1),
+    SELECTCOLUMNS(FILTER('tbRemendo', TRIM('tbRemendo'[Status]) <> "Cancelado" && NOT ISBLANK('tbRemendo'[Data_Deslig])), "F", 'tbRemendo'[Forno] + 0, "Ini", INT('tbRemendo'[Data_Deslig]), "Fim", INT('tbRemendo'[Data_Entregue]), "Causa", "Remendo", "Ordem", 2),
+    SELECTCOLUMNS(FILTER('tbRaspagem', TRIM('tbRaspagem'[Status]) <> "Cancelado" && NOT ISBLANK('tbRaspagem'[Data_Deslig])), "F", 'tbRaspagem'[Forno] + 0, "Ini", INT('tbRaspagem'[Data_Deslig]), "Fim", INT('tbRaspagem'[Liberar_Aquec]), "Causa", "Raspagem", "Ordem", 3),
+    SELECTCOLUMNS(FILTER('tbAnel', TRIM('tbAnel'[Status]) <> "Cancelado" && NOT ISBLANK('tbAnel'[Data_Deslig])), "F", 'tbAnel'[Forno] + 0, "Ini", INT('tbAnel'[Data_Deslig]), "Fim", INT('tbAnel'[Liberar_Aquec]), "Causa", "Anel monolítico", "Ordem", 4)
+)
+VAR Servicos = FILTER(ADDCOLUMNS(Bruto, "Ate", IF([Fim] >= [Ini], [Fim], [Ini] + 1)), [Ate] >= Primeiro - 2)
+VAR PorSala = ADDCOLUMNS(SELECTCOLUMNS('BI_Salas', "@s", 'BI_Salas'[Sala]), "@t", VAR S1 = [@s] RETURN
+    AVERAGEX(FILTER('tbStatusFornos', 'tbStatusFornos'[Ligado] = 1 && 'tbStatusFornos'[Producao] > 0 && RELATED('Grupos'[Sala_Painel]) = S1), 'tbStatusFornos'[Producao]) / 1000)
+RETURN SELECTCOLUMNS(
+    ADDCOLUMNS(Dias,
+        "@c", VAR F2 = [Forno] VAR D2 = [Dia] RETURN MINX(FILTER(Servicos, [F] = F2 && [Ini] - 1 <= D2 && [Ate] + 1 >= D2), [Ordem]),
+        "@t2", VAR S3 = [Sala] RETURN MAXX(FILTER(PorSala, [@s] = S3), [@t])),
+    "Forno", [Forno],
+    "Sala", [Sala],
+    "Data", CONVERT([Dia], DATETIME),
+    "Mes", DATE(YEAR(CONVERT([Dia], DATETIME)), MONTH(CONVERT([Dia], DATETIME)), 1),
+    "Causa", SWITCH([@c], 1, "Reforma", 2, "Remendo", 3, "Raspagem", 4, "Anel monolítico", "Sem registro"),
+    "Toneladas", [@t2]
+)
+
+// Tabela calculada BI_Fila_Mes
+// fila = última partida até a data já tem mais dias q o limite e o forno ainda não partiu de novo
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR Lim = MAXX(FILTER('BI_Parametros', 'BI_Parametros'[Parametro] = "Limite da fila"), 'BI_Parametros'[Valor])
+VAR P = SELECTCOLUMNS('BI_Partidas', "S", 'BI_Partidas'[Sala], "D", INT('BI_Partidas'[Data]), "N", IF(ISBLANK('BI_Partidas'[Proxima]), 999999, INT('BI_Partidas'[Proxima])))
+RETURN SELECTCOLUMNS(
+    CROSSJOIN(FILTER('BI_Meses', 'BI_Meses'[Ordem] >= -24), SELECTCOLUMNS('BI_Salas', "@s", 'BI_Salas'[Sala])),
+    "Ordem", 'BI_Meses'[Ordem],
+    "Mes", 'BI_Meses'[Mes],
+    "Sala", [@s],
+    "Fila", VAR S1 = [@s] VAR R1 = IF('BI_Meses'[Ordem] = 0, Hoje, INT('BI_Meses'[Fim])) RETURN IF('BI_Meses'[Ordem] <= 0, COUNTROWS(FILTER(P, [S] = S1 && R1 - [D] > Lim && [N] > R1)) + 0),
+    "Entram", VAR S2 = [@s] VAR A1 = INT('BI_Meses'[Mes]) VAR B1 = INT('BI_Meses'[Fim]) RETURN IF('BI_Meses'[Ordem] >= 0,
+        COUNTROWS(FILTER(P, [S] = S2 && [N] > Hoje && Hoje - [D] <= Lim && [D] + Lim + 1 >= A1 && [D] + Lim + 1 <= B1 && [D] + Lim < Hoje + 365)) + 0)
+)
+
+// Tabela calculada BI_Faixas_Idade
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR Lim = MAXX(FILTER('BI_Parametros', 'BI_Parametros'[Parametro] = "Limite da fila"), 'BI_Parametros'[Valor])
+VAR Ini = Hoje - 365
+VAR Fx = UNION(ROW("O", 1, "N", "até 1.000 dias", "A", 0, "B", 1000), ROW("O", 2, "N", "1.000 a 1.500", "A", 1000, "B", 1500), ROW("O", 3, "N", "1.500 a 2.000", "A", 1500, "B", 2000), ROW("O", 4, "N", "2.000 a 2.500", "A", 2000, "B", 2500),
+    ROW("O", 5, "N", "2.500 a " & FORMAT(Lim, "#,0"), "A", 2500, "B", INT(Lim)), ROW("O", 6, "N", "mais de " & FORMAT(Lim, "#,0"), "A", INT(Lim), "B", 99999))
+// de quantos a quantos dias de vida cada forno passou dentro do último ano
+VAR C = FILTER(SELECTCOLUMNS('BI_Partidas', "I", MAX(Ini - INT('BI_Partidas'[Data]), 0), "F", MIN(INT(COALESCE('BI_Partidas'[Desligou], 'BI_Partidas'[Proxima], CONVERT(Hoje, DATETIME))), Hoje) - INT('BI_Partidas'[Data])), [F] > [I])
+VAR V = SELECTCOLUMNS(FILTER('BI_Ocorrencias', 'BI_Ocorrencias'[Tipo] = "Vazou" && INT('BI_Ocorrencias'[Data]) >= Ini && 'BI_Ocorrencias'[Vida] > 0), "V", 'BI_Ocorrencias'[Vida])
+VAR R = ADDCOLUMNS(Fx,
+    "@d", VAR A1 = [A] VAR B1 = [B] RETURN SUMX(C, MAX(MIN([F], B1) - MAX([I], A1), 0)),
+    "@v", VAR A2 = [A] VAR B2 = [B] RETURN COUNTROWS(FILTER(V, [V] >= A2 && [V] < B2)) + 0)
+RETURN SELECTCOLUMNS(R, "Ordem", [O], "Faixa", [N], "De", [A], "Ate", [B], "Dias_Forno", [@d], "Vazamentos", [@v], "Taxa", DIVIDE([@v] * 36500, [@d], 0))
+
+// Tabela calculada BI_Ritmo
+VAR Hoje = CONVERT(INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0)), DATETIME)
+VAR Agora = ROUND(COUNTROWS(FILTER('BI_Intervencoes', 'BI_Intervencoes'[Tipo] = "Reforma" && 'BI_Intervencoes'[Mes] >= DATE(YEAR(Hoje) - 1, MONTH(Hoje), 1) && 'BI_Intervencoes'[Mes] < DATE(YEAR(Hoje), MONTH(Hoje), 1))) / 12, 0)
+RETURN SELECTCOLUMNS(GENERATESERIES(8, 14), "Ritmo", [Value], "Rotulo", [Value] & IF([Value] = Agora, " (hoje)", ""))
+
+// Tabela calculada BI_Componentes
+DATATABLE("Componente",STRING,"Ordem",INTEGER,{{"Pasta catódica",1},{"Bloco de fundo",2},{"Bloco lateral",3},{"Tijolo isolante",4},{"Tijolo semi-isolante",5},{"Tijolo refratário",6}})
+
+// Tabela calculada BI_Material_Nome
+DATATABLE("Campo",STRING,"Escrito",STRING,"Nome",STRING,{
+    {"Bloco_Fundo","FORNECEDORHP32","Fornecedor H P32"}, {"Bloco_Fundo","FORNECEDORHP32_2","Fornecedor H P32"}, {"Bloco_Fundo","FORNECEDORHP32_3","Fornecedor H P32"}, {"Bloco_Fundo","FORNECEDORM","Fornecedor M"},
+    {"Bloco_Fundo","FORNECEDORFFORNECEDORD","Fornecedor F Fornecedor D"}, {"Bloco_Fundo","FORNECEDORFFORNECEDORD_2","Fornecedor F Fornecedor D"}, {"Bloco_Fundo","FORNECEDORFFORNECEDORD_3","Fornecedor F Fornecedor D"}, {"Bloco_Fundo","FORNECEDORDFORNECEDORE","Fornecedor D Fornecedor E"},
+    {"Bloco_Fundo","FORNECEDORDFORNECEDORE_2","Fornecedor D Fornecedor E"}, {"Bloco_Fundo","FORNECEDORDP25","Fornecedor D P25"}, {"Bloco_Fundo","FORNECEDORQ","Fornecedor Q"}, {"Bloco_Fundo","FORNECEDORO","Fornecedor O"},
+    {"Bloco_Fundo","FORNECEDORP","Fornecedor P"}, {"Bloco_Fundo","FORNECEDORRP33","Fornecedor R P33"},
+    {"Pasta_Catodica","FORNECEDORGP21","Fornecedor G P21"}, {"Pasta_Catodica","FORNECEDORGP21_2","Fornecedor G P21"}, {"Pasta_Catodica","FORNECEDORGP21_3","Fornecedor G P21"}, {"Pasta_Catodica","FORNECEDORC","Fornecedor C"},
+    {"Pasta_Catodica","FORNECEDORC_2","Fornecedor C"}, {"Pasta_Catodica","FORNECEDORAP26","Fornecedor A P26"}, {"Pasta_Catodica","FORNECEDORAP26_2","Fornecedor A P26"}, {"Pasta_Catodica","FORNECEDORA","Fornecedor A"},
+    {"Pasta_Catodica","FORNECEDORAP29","Fornecedor A P29"}, {"Pasta_Catodica","FORNECEDORGP12","Fornecedor G P12"}, {"Pasta_Catodica","FORNECEDORN","Fornecedor N"},
+    {"Bloco_Lateral","FORNECEDORCP22","Fornecedor C P22"}, {"Bloco_Lateral","FORNECEDORCP22_2","Fornecedor C P22"}, {"Bloco_Lateral","FORNECEDORC","Fornecedor C"}, {"Bloco_Lateral","FORNECEDORA","Fornecedor A"},
+    {"Bloco_Lateral","FORNECEDORAP22","Fornecedor A P22"}, {"Bloco_Lateral","FORNECEDORG","Fornecedor G"}, {"Bloco_Lateral","FORNECEDORS","Fornecedor S"},
+    {"Tijolo_Isolante","FORNECEDORIP18","Fornecedor I P18"}, {"Tijolo_Isolante","FORNECEDORI","Fornecedor I"}, {"Tijolo_Isolante","FORNECEDORK","Fornecedor K"}, {"Tijolo_Isolante","FORNECEDORKP15","Fornecedor K P15"},
+    {"Tijolo_Isolante","FORNECEDORJP13","Fornecedor J P13"}, {"Tijolo_Isolante","FORNECEDORJP13_2","Fornecedor J P13"},
+    {"Tijolo_Semi_Isolante","FORNECEDORIP19","Fornecedor I P19"}, {"Tijolo_Semi_Isolante","FORNECEDORI","Fornecedor I"}, {"Tijolo_Semi_Isolante","FORNECEDORKP16","Fornecedor K P16"}, {"Tijolo_Semi_Isolante","FORNECEDORKP16_2","Fornecedor K P16"},
+    {"Tijolo_Semi_Isolante","FORNECEDORJP13","Fornecedor J P13"}, {"Tijolo_Semi_Isolante","FORNECEDORJP13_2","Fornecedor J P13"},
+    {"Tijolo_Refratario","FORNECEDORLP6","Fornecedor L P6"}, {"Tijolo_Refratario","FORNECEDORBP20","Fornecedor B P20"}, {"Tijolo_Refratario","FORNECEDORBP20_2","Fornecedor B P20"}, {"Tijolo_Refratario","FORNECEDORLP5","Fornecedor L P5"},
+    {"Tijolo_Refratario","FORNECEDORLP5_2","Fornecedor L P5"}, {"Tijolo_Refratario","FORNECEDORJP14","Fornecedor J P14"}, {"Tijolo_Refratario","FORNECEDORJP14_2","Fornecedor J P14"}, {"Tijolo_Refratario","FORNECEDORN","Fornecedor N"},
+    {"Tijolo_Refratario","FORNECEDORJP11","Fornecedor J P11"}, {"Tijolo_Refratario","FORNECEDORNP10","Fornecedor N P10"}
+})
+
+// Tabela calculada BI_Materiais_Vida
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR B = FILTER(
+    ADDCOLUMNS(FILTER('tbRevestimentos', RELATED('tbReforma'[Status]) = "Concluido"),
+        "@s", VAR F1 = 'tbRevestimentos'[Forno] RETURN MAXX(FILTER('Grupos', 'Grupos'[Forno] = F1), 'Grupos'[Sala_Painel]),
+        "@e", IF('tbRevestimentos'[VidaDesligMateriais] > 0, 1, 0),
+        "@d", IF('tbRevestimentos'[VidaDesligMateriais] > 0, 'tbRevestimentos'[VidaDesligMateriais], 'tbRevestimentos'[Vida atual dos materiais])),
+    NOT ISBLANK([@d]) && [@d] >= 0)
+VAR U = UNION(
+    SELECTCOLUMNS(B, "C", "Pasta catódica", "K", "Pasta_Catodica", "X", TRIM('tbRevestimentos'[Pasta_Catodica]), "F", 'tbRevestimentos'[Forno] + 0, "S", [@s], "I", 'tbRevestimentos'[Id], "E", [@e], "D", INT([@d]), "Q", IF([@e] = 1, INT('tbRevestimentos'[DataDesligMateriais])), "M", IF([@e] = 1, 'tbRevestimentos'[MotivoDesligMateriais])),
+    SELECTCOLUMNS(B, "C", "Bloco de fundo", "K", "Bloco_Fundo", "X", TRIM('tbRevestimentos'[Bloco_Fundo]), "F", 'tbRevestimentos'[Forno] + 0, "S", [@s], "I", 'tbRevestimentos'[Id], "E", [@e], "D", INT([@d]), "Q", IF([@e] = 1, INT('tbRevestimentos'[DataDesligMateriais])), "M", IF([@e] = 1, 'tbRevestimentos'[MotivoDesligMateriais])),
+    SELECTCOLUMNS(B, "C", "Bloco lateral", "K", "Bloco_Lateral", "X", TRIM('tbRevestimentos'[Bloco_Lateral]), "F", 'tbRevestimentos'[Forno] + 0, "S", [@s], "I", 'tbRevestimentos'[Id], "E", [@e], "D", INT([@d]), "Q", IF([@e] = 1, INT('tbRevestimentos'[DataDesligMateriais])), "M", IF([@e] = 1, 'tbRevestimentos'[MotivoDesligMateriais])),
+    SELECTCOLUMNS(B, "C", "Tijolo isolante", "K", "Tijolo_Isolante", "X", TRIM('tbRevestimentos'[Tijolo_Isolante]), "F", 'tbRevestimentos'[Forno] + 0, "S", [@s], "I", 'tbRevestimentos'[Id], "E", [@e], "D", INT([@d]), "Q", IF([@e] = 1, INT('tbRevestimentos'[DataDesligMateriais])), "M", IF([@e] = 1, 'tbRevestimentos'[MotivoDesligMateriais])),
+    SELECTCOLUMNS(B, "C", "Tijolo semi-isolante", "K", "Tijolo_Semi_Isolante", "X", TRIM('tbRevestimentos'[Tijolo_Semi_Isolante]), "F", 'tbRevestimentos'[Forno] + 0, "S", [@s], "I", 'tbRevestimentos'[Id], "E", [@e], "D", INT([@d]), "Q", IF([@e] = 1, INT('tbRevestimentos'[DataDesligMateriais])), "M", IF([@e] = 1, 'tbRevestimentos'[MotivoDesligMateriais])),
+    SELECTCOLUMNS(B, "C", "Tijolo refratário", "K", "Tijolo_Refratario", "X", TRIM('tbRevestimentos'[Tijolo_Refratario]), "F", 'tbRevestimentos'[Forno] + 0, "S", [@s], "I", 'tbRevestimentos'[Id], "E", [@e], "D", INT([@d]), "Q", IF([@e] = 1, INT('tbRevestimentos'[DataDesligMateriais])), "M", IF([@e] = 1, 'tbRevestimentos'[MotivoDesligMateriais]))
+)
+RETURN SELECTCOLUMNS(
+    ADDCOLUMNS(FILTER(U, LEN([X]) > 1), "@n", VAR K1 = [K] VAR X1 = [X] RETURN COALESCE(MAXX(FILTER('BI_Material_Nome', 'BI_Material_Nome'[Campo] = K1 && 'BI_Material_Nome'[Escrito] = X1), 'BI_Material_Nome'[Nome]), X1), "@i", IF([E] = 1, [Q], Hoje) - [D]),
+    "Componente", [C], "Material", [@n], "Forno", [F], "Sala", [S], "Id", [I], "Encerrado", [E], "Dias", [D], "Potencial", Hoje - [@i],
+    "Colocado", CONVERT([@i], DATETIME), "Desligou", IF([E] = 1, CONVERT([Q], DATETIME)), "Motivo", IF([E] = 1 && LEN(TRIM([M])) > 1, TRIM([M])))
+
+// Tabela calculada BI_Fornos
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR Ult = INT(MAX('tbStatusFornos'[Dt]))
+VAR Lim = MAXX(FILTER('BI_Parametros', 'BI_Parametros'[Parametro] = "Ferro alto"), 'BI_Parametros'[Valor])
+VAR LimF = MAXX(FILTER('BI_Parametros', 'BI_Parametros'[Parametro] = "Limite da fila"), 'BI_Parametros'[Valor])
+// ferro: uso a última leitura de cada forno e a média dos últimos 30 dias da sala
+VAR FeT = SELECTCOLUMNS(FILTER('tbStatusFornos', 'tbStatusFornos'[Ferro] > 0 && INT('tbStatusFornos'[Dt]) > Ult - 70), "F", 'tbStatusFornos'[BI_FornoChave], "D", INT('tbStatusFornos'[Dt]), "V", 'tbStatusFornos'[Ferro], "S", RELATED('Grupos'[Sala_Painel]), "L", 'tbStatusFornos'[Ligado])
+VAR Fe = FILTER(FeT, [L] = 1)
+VAR Fe6 = FILTER(Fe, [D] > Ult - 6)
+VAR FeSala = ADDCOLUMNS(SELECTCOLUMNS('BI_Salas', "@s", 'BI_Salas'[Sala]), "@m", VAR S1 = [@s] RETURN AVERAGEX(FILTER(Fe, [S] = S1 && [D] > Ult - 30), [V]))
+VAR HojeOff = SELECTCOLUMNS(FILTER('tbStatusFornos', INT('tbStatusFornos'[Dt]) = Ult && 'tbStatusFornos'[Ligado] = 0), "F", 'tbStatusFornos'[BI_FornoChave])
+VAR Oc = SELECTCOLUMNS(FILTER('tbVazamentos', NOT ISBLANK('tbVazamentos'[Dt_Ocorrencia])), "F", 'tbVazamentos'[Cd_Forno] + 0, "D", INT('tbVazamentos'[Dt_Ocorrencia]), "T", TRIM('tbVazamentos'[Ds_Ocorrencia]), "M", TRIM('tbVazamentos'[Ds_Motivo_Vazamento]), "I", 'tbVazamentos'[Id])
+VAR Base = SELECTCOLUMNS('Consolidado', "F", 'Consolidado'[Cd_Forno] + 0, "V", 'Consolidado'[Vida], "P", INT('Consolidado'[MaxPartida]), "St", 'Consolidado'[Nome_Status], "UV", INT('Consolidado'[MaxVazamento]), "UR", INT('Consolidado'[MaxRemendo]), "UI", INT('Consolidado'[MaxInfiltra]), "UA", INT('Consolidado'[MaxAnel]), "VC", 'Consolidado'[Vazamento_menor_2000])
+VAR A = ADDCOLUMNS(Base,
+    "@sala", VAR F1 = [F] RETURN MAXX(FILTER('Grupos', 'Grupos'[Forno] = F1), 'Grupos'[Sala_Painel]),
+    "@o1", VAR F1 = [F] RETURN IF(COUNTROWS(FILTER(HojeOff, [F] = F1)) > 0, 1, 0),
+    "@v12", VAR F1 = [F] RETURN COUNTROWS(FILTER(Oc, [F] = F1 && [T] = "Vazou" && [D] > Hoje - 365)) + 0,
+    "@vv", VAR F1 = [F] VAR P1 = [P] RETURN COUNTROWS(FILTER(Oc, [F] = F1 && [T] = "Vazou" && [D] >= P1)) + 0,
+    "@fd", VAR F1 = [F] RETURN MAXX(FILTER(Fe6, [F] = F1), [D]))
+VAR A2 = ADDCOLUMNS(A, "@on", VAR F1 = [F] RETURN IF([@o1] = 1, MAXX(FILTER('tbStatusFornos', 'tbStatusFornos'[BI_FornoChave] = F1 && 'tbStatusFornos'[Ligado] = 1), INT('tbStatusFornos'[Dt]))))
+// parado = 2 dias ou mais, igual o BI antigo. Quem desligou só ontem ainda pode ter sido parada rápida
+VAR A3 = ADDCOLUMNS(A2, "@off", IF([@o1] = 1 && (ISBLANK([@on]) || Ult - [@on] >= 2), 1, 0))
+VAR B = ADDCOLUMNS(A3,
+    "@fe", VAR F1 = [F] VAR D1 = [@fd] RETURN IF([@off] = 0 && NOT ISBLANK(D1), MAXX(FILTER(Fe6, [F] = F1 && [D] = D1), [V])),
+    "@fs", VAR S1 = [@sala] RETURN MAXX(FILTER(FeSala, [@s] = S1), [@m]),
+    "@nov", VAR F1 = [F] RETURN COUNTROWS(FILTER('tbReforma', 'tbReforma'[Forno] + 0 = F1 && TRIM('tbReforma'[Status]) = "Concluido" && 'tbReforma'[Liberar_Aquec] > Hoje - 60)) + 0)
+VAR C = ADDCOLUMNS(B,
+    "@dias", IF([@off] = 1, IF(ISBLANK([@on]), 999, Ult - [@on])),
+    "@vz", IF([@fs] > 0, DIVIDE([@fe], [@fs])),
+    // parado: validar = reforma lançada no app esperando validação. Pronto = serviço terminado depois que parou
+    "@val", VAR F1 = [F] RETURN IF([@off] = 1, MAXX(FILTER('tbReforma', 'tbReforma'[Forno] + 0 = F1 && TRIM('tbReforma'[Status]) = "App Valida"), INT('tbReforma'[Liberar_Aquec]))),
+    "@pr", VAR F1 = [F] VAR O1 = IF(ISBLANK([@on]), Ult - 365, [@on]) RETURN IF([@off] = 1, MAXX(FILTER('BI_Intervencoes', 'BI_Intervencoes'[Forno] = F1 && 'BI_Intervencoes'[Tipo] <> "Bacinela" && INT('BI_Intervencoes'[Data]) >= O1 - 1), INT('BI_Intervencoes'[Data]))),
+    "@fp", VAR F1 = [F] VAR O1 = [@on] RETURN IF([@off] = 1 && NOT ISBLANK(O1), MAXX(TOPN(1, FILTER(FeT, [F] = F1 && [D] >= O1 - 3 && [D] <= O1 + 1), [D], DESC), [V])),
+    "@fa", VAR F1 = [F] VAR O1 = IF([@off] = 1, [@on], Ult) RETURN IF([@off] = 1 || DIVIDE([@fe], [@fs]) > Lim, MAXX(TOPN(1, FILTER(Fe, [F] = F1 && [D] <= O1 - 10), [D], DESC), [V])),
+    "@u", VAR F1 = [F] RETURN IF([@off] = 1, MAXX(TOPN(1, FILTER(Oc, [F] = F1), [D], DESC, [I], DESC), [T])),
+    "@ud", VAR F1 = [F] RETURN IF([@off] = 1, MAXX(FILTER(Oc, [F] = F1), [D])),
+    "@lv", VAR F1 = [F] VAR O1 = IF(ISBLANK([@on]), Ult - 335, [@on]) RETURN IF([@off] = 1, MAXX(FILTER(Oc, [F] = F1 && [T] = "Vazou" && [D] >= O1 - 30), [D])))
+VAR E1 = ADDCOLUMNS(C,
+    "@sit", IF([@off] = 1, SWITCH(TRUE(), NOT ISBLANK([@val]), "Validar", NOT ISBLANK([@pr]), "Pronto", "Sem registro")),
+    "@caso", IF([@off] = 1, SWITCH(TRUE(), NOT ISBLANK([@val]), 1, NOT ISBLANK([@pr]), 2, NOT ISBLANK([@lv]), 3, [@fp] > Lim * [@fs], 4, [V] < 1000, 5, 6)),
+    "@la", VAR F1 = [F] VAR L1 = [@lv] RETURN IF(NOT ISBLANK(L1), MAXX(FILTER(Oc, [F] = F1 && [T] = "Vazou" && [D] < L1), [D])),
+    "@lm", VAR F1 = [F] VAR L1 = [@lv] RETURN IF(NOT ISBLANK(L1), MAXX(FILTER(Oc, [F] = F1 && [T] = "Vazou" && [D] = L1), [M])),
+    "@l90", VAR F1 = [F] VAR L1 = [@lv] RETURN IF(NOT ISBLANK(L1), COUNTROWS(FILTER(Oc, [F] = F1 && [T] = "Vazou" && [D] > L1 - 90 && [D] <= L1))),
+    "@ps", VAR F1 = [F] VAR R1 = [@pr] RETURN IF(NOT ISBLANK(R1), MAXX(TOPN(1, FILTER('BI_Intervencoes', 'BI_Intervencoes'[Forno] = F1 && 'BI_Intervencoes'[Tipo] <> "Bacinela" && INT('BI_Intervencoes'[Data]) = R1), 'BI_Intervencoes'[Id], DESC), 'BI_Intervencoes'[Tipo])),
+    "@cb", VAR F1 = [F] RETURN IF(NOT ISBLANK([@val]), MAXX(TOPN(1, FILTER('tbConsolidado', 'tbConsolidado'[Forno] = F1 && NOT ISBLANK('tbConsolidado'[Dt_Carregamento_Forno])), 'tbConsolidado'[Dt_Carregamento_Forno], DESC), 'tbConsolidado'[Tag_Bacia] & " carregada em " & FORMAT('tbConsolidado'[Dt_Carregamento_Forno], "dd/MM"))))
+RETURN SELECTCOLUMNS(E1,
+    "Forno", [F], "Sala", [@sala], "Centena", INT([F] / 100) * 100, "Posicao", MOD([F], 100), "Vida", [V], "Partiu", CONVERT([P], DATETIME), "Status", [St],
+    "Vazou_12m", [@v12], "Vazou_Vida", [@vv], "Ultimo_Vazamento", IF([UV] >= [P] && [UV] > 0, CONVERT([UV], DATETIME)),
+    "Parado", [@off], "Dias_Parado", [@dias], "Situacao", [@sit],
+    "Parado_Titulo", VAR DM = "dd/MM" RETURN SWITCH([@caso],
+        1, "Reforma lançada em " & FORMAT([@val], DM),
+        2, SWITCH([@ps], "Anel", "Anel monolítico pronto", "Raspagem", "Raspagem pronta", "Reforma", "Reforma pronta", "Remendo pronto") & " em " & FORMAT([@pr], DM),
+        3, "Vazou em " & FORMAT([@lv], DM),
+        4, IF([@fp] > 3 * [@fa] && [@fa] > 0, "Ferro subiu de " & FORMAT([@fa], "0.00") & " para " & FORMAT([@fp], "0.00") & " em 10 dias", "Ferro foi a " & FORMAT([@fp], "0.00") & " no dia em que parou"),
+        5, "Parou com " & FORMAT([V] - [@dias], "#,0") & " dias de vida",
+        6, [@u] & " em " & FORMAT([@ud], "dd/MM/yy")),
+    "Parado_Detalhe", SWITCH([@caso],
+        1, IF(LEN([@cb]) > 2, "cuba " & [@cb], "falta validar no app"),
+        2, "ainda não religou",
+        3, SWITCH(TRUE(), NOT ISBLANK([@la]) && [@lv] - [@la] <= 7, IF([@lv] - [@la] = 1, "1 dia", ([@lv] - [@la]) & " dias") & " depois de outro vazamento", [@l90] >= 3, [@l90] & " vazamentos em 90 dias", [@lm] <> "" && [@lm] <> "Em Análise", LOWER(LEFT([@lm], 1)) & MID([@lm], 2, 60), "motivo ainda não lançado"),
+        4, "a média da sala é " & FORMAT([@fs], "0.00"),
+        5, "partiu em " & FORMAT([P], "dd/MM/yy"),
+        6, "nada lançado depois disso"),
+    "Ferro", [@fe], "Ferro_Antes", IF([@off] = 0, [@fa]), "Ferro_Sala", [@fs], "Ferro_Vezes", [@vz],
+    "Ferro_Alto", IF([@off] = 0 && [@vz] > Lim && [V] >= 60 && [@nov] = 0, 1, 0),
+    // vazou, ninguém remendou e tá ligado. Se já foi reformado e só falta lançar a partida, não conta
+    "Sem_Remendo", VAR F1 = [F] VAR U1 = [UV] RETURN IF([St] = "Vazado Não Remendado" && [@off] = 0 && ISEMPTY(FILTER(Oc, [F] = F1 && [T] = "Reformou" && [D] > U1)), 1, 0),
+    // daqui pra baixo é só pra tabela da tela Registros
+    "Agora", IF([@off] = 1, "parado", "ligado"),
+    "Situação", SWITCH([St], "Não Vazado", "não vazou", "Remendado", "remendado", "Vazado Não Remendado", "vazou, sem remendo", [St]),
+    "Idade", SWITCH(TRUE(), [V] <= 1000, "1. até 1.000 dias", [V] <= 2000, "2. 1.000 a 2.000", [V] <= 2500, "3. 2.000 a 2.500", [V] <= LimF, "4. 2.500 a " & FORMAT(LimF, "#,0"), "5. mais de " & FORMAT(LimF, "#,0")),
+    "Vazou", IF([UV] > 0, CONVERT([UV], DATETIME)),
+    "Remendou", IF([UR] > 0, CONVERT([UR], DATETIME)),
+    "Infiltrou", IF([UI] > 0, CONVERT([UI], DATETIME)),
+    "Anel monolítico", IF([UA] > 0, CONVERT([UA], DATETIME)),
+    "Vazou cedo", IF([VC] = 1, "sim", "")
+)
+
+// Tabela calculada BI_Cubas
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR R = SELECTCOLUMNS('BI_Reforma', "I", 'BI_Reforma'[Id_Reforma], "T", 'BI_Reforma'[Tag_Bacia], "C", INT('BI_Reforma'[Inicio_registrado]))
+// última etapa de verdade: revestimento lateral, juntas ou rampas. Depois dela a cuba só espera
+VAR G = SELECTCOLUMNS(FILTER('BI_Registros', 'BI_Registros'[Etapa] IN {"Socagem Juntas", "Socagem Rampas", "Revestimento Lateral"} && NOT ISBLANK('BI_Registros'[Data])), "I", 'BI_Registros'[Id_Reforma], "D", INT('BI_Registros'[Data]))
+VAR Q = SELECTCOLUMNS(FILTER('tbConsolidado', NOT ISBLANK('tbConsolidado'[Id_Reforma]) && NOT ISBLANK('tbConsolidado'[Dt_Carregamento_Aquec])),
+    "I", 'tbConsolidado'[Id_Reforma], "B", 'tbConsolidado'[Baia], "A", 'tbConsolidado'[Baia_Aquec], "F", 'tbConsolidado'[Forno] + 0, "S", INT('tbConsolidado'[Dt_Carregamento_Aquec]), "K", IF(NOT ISBLANK('tbConsolidado'[Dt_Carregamento_Forno]), INT('tbConsolidado'[Dt_Carregamento_Forno])))
+VAR A = ADDCOLUMNS(Q, "@t", VAR I1 = [I] RETURN MAXX(FILTER(R, [I] = I1), [T]), "@c", VAR I1 = [I] RETURN MAXX(FILTER(R, [I] = I1), [C]), "@g", VAR I1 = [I] RETURN MAXX(FILTER(G, [I] = I1), [D]))
+RETURN SELECTCOLUMNS(A,
+    "Id_Reforma", [I], "Cuba", [@t], "Baia", [B], "Aquecimento", [A], "Forno", IF([F] > 0, [F]), "Chegou", IF(NOT ISBLANK([@c]), CONVERT([@c], DATETIME)), "Saiu", CONVERT([S], DATETIME), "Carregou", IF(NOT ISBLANK([K]), CONVERT([K], DATETIME)),
+    "Dias_Baia", IF(NOT ISBLANK([@c]), [S] - [@c]), "Dias_Aquec", IF(NOT ISBLANK([K]), [K] - [S]),
+    "Dias_Fazendo", IF(NOT ISBLANK([@g]) && NOT ISBLANK([@c]), [@g] - [@c]), "Dias_Esperando", IF(NOT ISBLANK([@g]), [S] - [@g]),
+    "Ordem", VAR S1 = [S] VAR I1 = [I] RETURN COUNTROWS(FILTER(Q, [S] > S1 || ([S] = S1 && [I] >= I1)))
+)
+
+// Tabela calculada BI_Etapa_Dia
+VAR R = SELECTCOLUMNS('BI_Registros', "I", 'BI_Registros'[Id_Reforma], "E", 'BI_Registros'[Etapa], "D", 'BI_Registros'[Data])
+VAR G = GROUPBY(FILTER(R, NOT ISBLANK([D])), [I], [E], "@d", MINX(CURRENTGROUP(), [D]))
+VAR P = GROUPBY(FILTER(R, NOT ISBLANK([D])), [I], "@p", MINX(CURRENTGROUP(), [D]))
+RETURN SELECTCOLUMNS(G, "Id_Reforma", [I], "Etapa", [E], "Dia", VAR I1 = [I] VAR D1 = [@d] RETURN INT(D1 - MAXX(FILTER(P, [I] = I1), [@p])))
+
+// Tabela calculada BI_Baia_Agora
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR Comum = MEDIANX(FILTER('BI_Cubas', NOT ISBLANK('BI_Cubas'[Dias_Aquec])), 'BI_Cubas'[Dias_Aquec])
+VAR R = SELECTCOLUMNS('BI_Reforma', "I", 'BI_Reforma'[Id_Reforma], "T", 'BI_Reforma'[Tag_Bacia], "C", INT('BI_Reforma'[Inicio_registrado]))
+VAR Ag = SELECTCOLUMNS('tbControleReforma', "B", 'tbControleReforma'[Baia], "I", 'tbControleReforma'[Id_Reforma], "T", IF(NOT ISBLANK('tbControleReforma'[Tag_Bacia]), 'tbControleReforma'[Tag_Bacia] & ""), "U", 'tbControleReforma'[Modificado],
+    "X1", IF('tbControleReforma'[CheckListInicial_RF] = 1, 1, 0), "X2", IF('tbControleReforma'[Concreto_Fundo] = 1, 1, 0), "X3", IF('tbControleReforma'[Soleira] = 1, 1, 0), "X4", IF('tbControleReforma'[Cabeceira] = 1, 1, 0), "X5", IF('tbControleReforma'[Colocacao_Blocos] = 1, 1, 0), "X6", IF('tbControleReforma'[Revestimento_Lateral] = 1, 1, 0), "X7", IF('tbControleReforma'[Socagem_Juntas] = 1, 1, 0), "X8", IF('tbControleReforma'[Socagem_Rampas] = 1, 1, 0))
+VAR Rev = SELECTCOLUMNS(FILTER(Ag, LEN([T]) > 0),
+    "B", [B], "O", (UNICODE(LEFT([B], 1)) - 65) * 100 + INT(IFERROR(VALUE(MID([B], 2, 2)), 0)), "Tp", "Revestimento", "I", [I], "T", [T], "X1", [X1], "X2", [X2], "X3", [X3], "X4", [X4], "X5", [X5], "X6", [X6], "X7", [X7], "X8", [X8],
+    "C", VAR I1 = [I] RETURN MAXX(FILTER(R, [I] = I1), [C]), "U", INT([U]), "S", BLANK() & "")
+// aquecimento: vale a última linha com cuba escolhida e sem data de carregar no forno, igual o app faz. As linhas em branco ficam de fora
+VAR Aq = FILTER('tbConsolidado', NOT ISBLANK('tbConsolidado'[Id_Reforma]) && ISBLANK('tbConsolidado'[Dt_Carregamento_Forno]) && NOT ISBLANK('tbConsolidado'[Dt_Carregamento_Aquec]) && LEN('tbConsolidado'[Baia_Aquec]) > 1)
+VAR AqU = FILTER(ADDCOLUMNS(Aq, "@m", VAR B1 = 'tbConsolidado'[Baia_Aquec] RETURN MAXX(FILTER(Aq, 'tbConsolidado'[Baia_Aquec] = B1), 'tbConsolidado'[ID])), 'tbConsolidado'[ID] = [@m])
+VAR Aqc = SELECTCOLUMNS(AqU,
+    "B", 'tbConsolidado'[Baia_Aquec], "O", 1000 + INT(IFERROR(VALUE(MID('tbConsolidado'[Baia_Aquec], 2, 2)), 0)), "Tp", "Aquecimento", "I", 'tbConsolidado'[Id_Reforma], "T", 'tbConsolidado'[Tag_Bacia] & "", "X1", 1, "X2", 1, "X3", 1, "X4", 1, "X5", 1, "X6", 1, "X7", 1, "X8", 1,
+    "C", INT('tbConsolidado'[Dt_Carregamento_Aquec]),
+    "U", VAR I1 = 'tbConsolidado'[Id_Reforma] RETURN MAXX(FILTER('tbAquecimento', 'tbAquecimento'[Id_Reforma] = I1 && NOT ISBLANK('tbAquecimento'[Dt_Medicao]) && NOT ISBLANK('tbAquecimento'[C_A])), INT('tbAquecimento'[Dt_Medicao])),
+    "S", VAR I1 = 'tbConsolidado'[Id_Reforma] RETURN MAXX(TOPN(1, FILTER('tbAquecimento', 'tbAquecimento'[Id_Reforma] = I1 && NOT ISBLANK('tbAquecimento'[Dt_Medicao]) && NOT ISBLANK('tbAquecimento'[C_A])), 'tbAquecimento'[Dt_Medicao], DESC, 'tbAquecimento'[ID], DESC), 'tbAquecimento'[Tipo_Medicao]))
+VAR Vaz = SELECTCOLUMNS(FILTER(UNION(SELECTCOLUMNS('BI_Baias', "B", 'BI_Baias'[Baia], "Tp", "Revestimento"), SELECTCOLUMNS('BI_BaiasAquecimento', "B", 'BI_BaiasAquecimento'[Baia], "Tp", "Aquecimento")),
+        VAR B1 = [B] RETURN ISEMPTY(FILTER(Rev, [B] = B1)) && ISEMPTY(FILTER(Aqc, [B] = B1))),
+    "B", [B], "O", IF([Tp] = "Aquecimento", 1000, (UNICODE(LEFT([B], 1)) - 65) * 100) + INT(IFERROR(VALUE(MID([B], 2, 2)), 0)), "Tp", [Tp], "I", IF(FALSE(), 0), "T", BLANK() & "", "X1", 0, "X2", 0, "X3", 0, "X4", 0, "X5", 0, "X6", 0, "X7", 0, "X8", 0, "C", IF(FALSE(), 0), "U", IF(FALSE(), 0), "S", BLANK() & "")
+VAR U = ADDCOLUMNS(UNION(Rev, Aqc, Vaz), "@n", [X1] + [X2] + [X3] + [X4] + [X5] + [X6] + [X7] + [X8], "@d", IF(NOT ISBLANK([C]), Hoje - [C]))
+RETURN SELECTCOLUMNS(U,
+    "Baia", [B], "Ordem", [O], "Tipo", [Tp], "Id_Reforma", [I], "Cuba", IF(LEN([T]) > 0, [T]), "E1", [X1], "E2", [X2], "E3", [X3], "E4", [X4], "E5", [X5], "E6", [X6], "E7", [X7], "E8", [X8], "Feitas", [@n],
+    "Etapa", IF(LEN([T]) > 0, SWITCH(TRUE(), [X8] = 1, "Rampas", [X7] = 1, "Juntas", [X6] = 1, "Revest. lateral", [X5] = 1, "Blocos", [X4] = 1, "Cabeceira", [X3] = 1, "Soleira", [X2] = 1, "Concreto de fundo", [X1] = 1, "Checklist", "sem etapa ainda")),
+    "Chegou", IF(NOT ISBLANK([C]), CONVERT([C], DATETIME)), "Dias", [@d], "Sem_Lancar", IF(NOT ISBLANK([U]), Hoje - [U]), "Ultimo", IF(NOT ISBLANK([U]), CONVERT([U], DATETIME)),
+    "Linha2", IF(LEN([T]) > 0, IF([Tp] = "Aquecimento", "chegou em " & FORMAT([C], "dd/MM") & ", há " & [@d] & IF([@d] = 1, " dia", " dias"), IF(ISBLANK([@d]), "cadastro em " & FORMAT([U], "dd/MM"), [@d] & IF([@d] = 1, " dia na baia", " dias na baia")))),
+    "Linha3", IF(LEN([T]) > 0, IF([Tp] = "Aquecimento", IF(ISBLANK([U]), "sem leitura ainda", IF([S] = "Resfriamento", "resfriou em ", "leitura em ") & FORMAT([U], "dd/MM")), "lançou em " & FORMAT([U], "dd/MM"))))
+
+// Tabela calculada BI_Abas
+DATATABLE("Grupo",STRING,"Aba",STRING,"Ordem",INTEGER,{
+    {"Reformas","Reforma",1},{"Reformas","Remendo",2},{"Reformas","Raspagem",3},{"Reformas","Anel",4},{"Reformas","Bacinela",5},
+    {"Parados por dia","por mês",21},{"Parados por dia","dia a dia",22},
+    {"Forno","Onde vazou",31},{"Forno","Revestimento",32},
+    {"Materiais","Todos",41},{"Materiais","Ligados",42},{"Materiais","Desligados",43},
+    {"Etapa da cuba","Automática",60},{"Etapa da cuba","Checklist",61},{"Etapa da cuba","Concreto de fundo",62},{"Etapa da cuba","Soleira",63},{"Etapa da cuba","Cabeceira",64},{"Etapa da cuba","Blocos",65},{"Etapa da cuba","Revestimento lateral",66},{"Etapa da cuba","Juntas",67},{"Etapa da cuba","Rampas",68}
+})
+
+// Tabela calculada BI_Filtro_Mov
+DATATABLE("Filtro",STRING,"Ordem",INTEGER,{{"Todas",1},{"Foi para o aquecimento",2},{"Foi para o forno",3}})
+
+// Tabela calculada BI_Posicao
+SELECTCOLUMNS(CROSSJOIN(DATATABLE("L",STRING,{{"Parados"},{"Fila"},{"Mais vazou"},{"Sem remendo"},{"Ferro"}}), GENERATESERIES(1, 15)), "Posicao", [L] & " " & [Value], "Lista", [L], "Numero", [Value])
+
+// Tabela calculada BI_Conferencia_Lista
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR Ano = YEAR(CONVERT(Hoje, DATETIME))
+VAR MesAtual = DATE(YEAR(CONVERT(Hoje, DATETIME)), MONTH(CONVERT(Hoje, DATETIME)), 1)
+VAR UltProg = MAX('ProgramacaoAnual'[Data])
+VAR L1 = SELECTCOLUMNS(FILTER('BI_Fornos', 'BI_Fornos'[Situacao] = "Sem registro"), "O", 1, "I", "Forno " & 'BI_Fornos'[Forno], "D", 'BI_Fornos'[Sala] & " · parado " & IF('BI_Fornos'[Dias_Parado] > 365, "há mais de 1 ano", "há " & 'BI_Fornos'[Dias_Parado] & " dias"), "P", 'BI_Fornos'[Dias_Parado] + 0.0)
+VAR L2 = SELECTCOLUMNS(FILTER('BI_Meses', 'BI_Meses'[Ordem] < 0 && 'BI_Meses'[Mes] > UltProg), "O", 2, "I", "Programação de " & 'BI_Meses'[Rotulo], "D", "sem linha na planilha", "P", 'BI_Meses'[Ordem] + 0.0)
+VAR L3 = SELECTCOLUMNS(FILTER('tbReforma', TRIM('tbReforma'[Status]) = "Concluido" && YEAR('tbReforma'[Liberar_Aquec]) = Ano && ISBLANK('tbReforma'[Partida])), "O", 3, "I", "Reforma " & 'tbReforma'[Id], "D", "forno " & 'tbReforma'[Forno] & " · liberado em " & FORMAT('tbReforma'[Liberar_Aquec], "dd/MM/yy"), "P", 'tbReforma'[Id] + 0.0)
+VAR DiasFe = GROUPBY(SELECTCOLUMNS('tbStatusFornos', "@d", INT('tbStatusFornos'[Dt]), "@f", IF('tbStatusFornos'[Ferro] > 0, 1, 0)), [@d], "@n", SUMX(CURRENTGROUP(), [@f]))
+VAR L4 = SELECTCOLUMNS(FILTER(DiasFe, [@n] = 0), "O", 4, "I", FORMAT(CONVERT([@d], DATETIME), "dd/MM/yy"), "D", "nenhum forno com leitura de ferro", "P", [@d] + 0.0)
+VAR L5 = SELECTCOLUMNS(FILTER('BI_Ocorrencias', 'BI_Ocorrencias'[Tipo] = "Vazou" && 'BI_Ocorrencias'[Motivo] IN {"Sem motivo", "Em análise"} && 'BI_Ocorrencias'[Mes] >= DATE(YEAR(MesAtual) - 1, MONTH(MesAtual), 1) && 'BI_Ocorrencias'[Mes] < MesAtual && 'BI_Ocorrencias'[Data] < Hoje - 30), "O", 5, "I", "Forno " & 'BI_Ocorrencias'[Forno], "D", "vazou em " & FORMAT('BI_Ocorrencias'[Data], "dd/MM/yy") & " · " & LOWER('BI_Ocorrencias'[Motivo]), "P", INT('BI_Ocorrencias'[Data]) + 0.0)
+VAR L6 = SELECTCOLUMNS(FILTER('BI_Fornos', 'BI_Fornos'[Sem_Remendo] = 1), "O", 6, "I", "Forno " & 'BI_Fornos'[Forno], "D", 'BI_Fornos'[Sala] & " · vazou em " & FORMAT('BI_Fornos'[Ultimo_Vazamento], "dd/MM/yy"), "P", INT('BI_Fornos'[Ultimo_Vazamento]) + 0.0)
+VAR L7 = SELECTCOLUMNS(FILTER('tbConsolidado', ISBLANK('tbConsolidado'[Id_Reforma])), "O", 7, "I", "Linha " & 'tbConsolidado'[ID], "D", "criada em " & FORMAT('tbConsolidado'[Criado], "dd/MM/yy") & " sem cuba, sem baia e sem data", "P", 'tbConsolidado'[ID] + 0.0)
+VAR L8 = SELECTCOLUMNS(FILTER('tbChecklistInicial', 'tbChecklistInicial'[Situacao_BI] = "Fora da faixa" && 'tbChecklistInicial'[Check] = "OK"), "O", 8, "I", "Cuba " & 'tbChecklistInicial'[Tag_Bacia] & " · item " & 'tbChecklistInicial'[Item], "D", "mediu " & FORMAT('tbChecklistInicial'[Medicao], "#,0") & " mm e marcou OK", "P", 'tbChecklistInicial'[ID] + 0.0)
+VAR Usa = DISTINCT(SELECTCOLUMNS('BI_Materiais_Vida', "@c", 'BI_Materiais_Vida'[Componente], "@m", 'BI_Materiais_Vida'[Material]))
+VAR L9 = SELECTCOLUMNS('BI_Material_Nome', "O", 9, "I", 'BI_Material_Nome'[Escrito], "D", "entra como " & 'BI_Material_Nome'[Nome], "P", UNICODE('BI_Material_Nome'[Nome]) + 0.0)
+VAR Rf = SELECTCOLUMNS(FILTER('tbReforma', TRIM('tbReforma'[Status]) = "Concluido" && NOT ISBLANK('tbReforma'[Data_Deslig]) && YEAR('tbReforma'[Data_Deslig]) >= Ano - 1), "@f", 'tbReforma'[Forno] + 0, "@i", 'tbReforma'[Id], "@d", INT('tbReforma'[Data_Deslig]))
+VAR Rd = FILTER(ADDCOLUMNS(Rf, "@o", VAR F1 = [@f] VAR D1 = [@d] VAR I1 = [@i] RETURN MAXX(FILTER(Rf, [@f] = F1 && [@i] <> I1 && ABS([@d] - D1) <= 5), [@i])), NOT ISBLANK([@o]) && [@o] > [@i])
+VAR Cb = SELECTCOLUMNS(FILTER('BI_Reforma', LEN('BI_Reforma'[Tag_Bacia]) > 0 && NOT ISBLANK('BI_Reforma'[Inicio_registrado])), "@t", 'BI_Reforma'[Tag_Bacia], "@i", 'BI_Reforma'[Id_Reforma], "@d", INT('BI_Reforma'[Inicio_registrado]))
+VAR Cd = FILTER(ADDCOLUMNS(Cb, "@o", VAR T1 = [@t] VAR D1 = [@d] VAR I1 = [@i] RETURN MAXX(FILTER(Cb, [@t] = T1 && [@i] <> I1 && [@d] = D1), [@i])), NOT ISBLANK([@o]) && [@o] > [@i])
+VAR L10 = UNION(SELECTCOLUMNS(Rd, "O", 10, "I", "Forno " & [@f], "D", "reformas " & [@i] & " e " & [@o] & " são a mesma", "P", [@i] + 0.0), SELECTCOLUMNS(Cd, "O", 10, "I", "Cuba " & [@t], "D", "ciclos " & [@i] & " e " & [@o] & " com a mesma data", "P", [@i] + 0.0))
+RETURN SELECTCOLUMNS(UNION(L1, L2, L3, L4, L5, L6, L7, L8, L9, L10), "Ordem", [O], "Item", [I], "Detalhe", [D], "Peso", [P])
+
+// Tabela calculada BI_Conferencia
+VAR Hoje = INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+VAR Ano = YEAR(CONVERT(Hoje, DATETIME))
+VAR MesAtual = DATE(Ano, MONTH(CONVERT(Hoje, DATETIME)), 1)
+VAR N = GROUPBY('BI_Conferencia_Lista', 'BI_Conferencia_Lista'[Ordem], "@n", SUMX(CURRENTGROUP(), 1))
+VAR Parados = COUNTROWS(FILTER('BI_Fornos', 'BI_Fornos'[Parado] = 1)) + 0
+VAR RefAno = COUNTROWS(FILTER('tbReforma', TRIM('tbReforma'[Status]) = "Concluido" && YEAR('tbReforma'[Liberar_Aquec]) = Ano)) + 0
+VAR Vaz12 = COUNTROWS(FILTER('BI_Ocorrencias', 'BI_Ocorrencias'[Tipo] = "Vazou" && 'BI_Ocorrencias'[Mes] >= DATE(YEAR(MesAtual) - 1, MONTH(MesAtual), 1) && 'BI_Ocorrencias'[Mes] < MesAtual)) + 0
+VAR Velhos = COUNTROWS(FILTER('BI_Fornos', 'BI_Fornos'[Sem_Remendo] = 1 && YEAR('BI_Fornos'[Ultimo_Vazamento]) < Ano - 2)) + 0
+VAR Chk = COUNTROWS(FILTER('tbChecklistInicial', 'tbChecklistInicial'[Situacao_BI] = "Fora da faixa")) + 0
+VAR Nomes = COUNTROWS(DISTINCT(SELECTCOLUMNS('BI_Material_Nome', "@a", 'BI_Material_Nome'[Campo], "@b", 'BI_Material_Nome'[Nome]))) + 0
+VAR UltProg = MAX('ProgramacaoAnual'[Data])
+VAR F1 = MINX(FILTER('BI_Conferencia_Lista', 'BI_Conferencia_Lista'[Ordem] = 4), 'BI_Conferencia_Lista'[Peso])
+VAR F2 = MAXX(FILTER('BI_Conferencia_Lista', 'BI_Conferencia_Lista'[Ordem] = 4), 'BI_Conferencia_Lista'[Peso])
+VAR DF = FILTER('BI_Conferencia_Lista', 'BI_Conferencia_Lista'[Ordem] = 10 && LEFT('BI_Conferencia_Lista'[Item], 5) = "Forno")
+VAR DC = FILTER('BI_Conferencia_Lista', 'BI_Conferencia_Lista'[Ordem] = 10 && LEFT('BI_Conferencia_Lista'[Item], 4) = "Cuba")
+VAR TF = CONCATENATEX(DF, MID('BI_Conferencia_Lista'[Item], 7, 9), " e do ", LEN('BI_Conferencia_Lista'[Item]), ASC, 'BI_Conferencia_Lista'[Item], ASC)
+VAR TC = CONCATENATEX(DC, MID('BI_Conferencia_Lista'[Item], 6, 9), ", ", 'BI_Conferencia_Lista'[Item], ASC)
+VAR Dobro = IF(TF <> "", "Reforma do " & TF, "") & IF(TF <> "" && TC <> "", ", e ", "") & IF(TC <> "", "cubas " & IF(COUNTROWS(DC) > 1, SUBSTITUTE(TC, ", ", " e ", MAX(COUNTROWS(DC) - 1, 1)), TC), "")
+VAR B = ADDCOLUMNS(GENERATESERIES(1, 10), "@n", VAR O1 = [Value] RETURN MAXX(FILTER(N, 'BI_Conferencia_Lista'[Ordem] = O1), [@n]) + 0)
+RETURN SELECTCOLUMNS(B,
+    "Ordem", [Value],
+    "Grave", IF([Value] <= 3, 1, 0),
+    "Titulo", SWITCH([Value], 1, "Forno parado sem registro", 2, "Programação de reforma parada em " & FORMAT(UltProg, "mmm/yyyy"), 3, "Reforma de " & Ano & " sem data de partida", 4, "Ferro no metal sem leitura", 5, "Vazamento sem motivo há mais de 30 dias",
+        6, "Forno ligado com vazamento sem remendo", 7, "Linha vazia no aquecimento", 8, "Checklist fora da medida e marcado OK", 9, "Material com mais de um nome", "Lançamento em dobro"),
+    "Numero", [@n],
+    "Quantos", SWITCH([Value], 1, [@n] & " de " & Parados, 2, [@n] & " meses", 3, [@n] & " de " & RefAno, 4, [@n] & " dias", 5, [@n] & " de " & Vaz12, 7, [@n] & " de " & COUNTROWS('tbConsolidado'), 8, [@n] & " de " & Chk, 9, [@n] & " para " & Nomes, "" & [@n]),
+    "Atrapalha", SWITCH([Value], 1, "Não dá para saber o motivo nem a previsão", 2, "Não dá para comparar programado com realizado", 3, "O relatório usa a partida das ocorrências no lugar",
+        4, IF([@n] > 0, "De " & FORMAT(CONVERT(F1, DATETIME), "dd/MM") & " a " & FORMAT(CONVERT(F2, DATETIME), "dd/MM") & " a carga veio vazia", "Carga completa no último ano"), 5, "O gráfico de motivos fica pela metade", 6, IF(Velhos > 0, Velhos & " são de antes de " & (Ano - 2) & ": provável falta de registro", "Confirmar se foi remendado"),
+        7, "O relatório ignora, mas suja a lista", 8, "A especificação dos itens 3 e 4 pode estar errada", 9, "O relatório junta: Fornecedor G P21 aparece com 3 nomes", IF(LEN(Dobro) > 1, Dobro, "Nada em dobro")),
+    "Onde", SWITCH([Value], 1, "Reforma, remendo, raspagem ou anel", 2, "Grupos.xlsx, aba ProgramacaoAnual", 3, "tbReforma, campo Partida", 4, "Carga do tbStatusFornos, campo Ferro", 5, "Ocorrências do forno", 6, "Ocorrências do forno", 7, "App da reforma: salvar sem escolher a cuba", 8, "Tabela de itens do checklist", 9, "Revestimento dos fornos", "tbReforma e app da reforma")
+)
+
+// Tabela calculada BI_Decisoes
+SELECTCOLUMNS(GENERATESERIES(1, 7), "Ordem", [Value])
+
+// Tabela calculada BI_Material_Outros
+DATATABLE("Escrito",STRING,"Nome",STRING,{
+    {"FORNECEDORTITEM1","Fornecedor T item 1"}, {"FORNECEDORTITEM2","Fornecedor T item 2"}, {"FORNECEDORLITEM3","Fornecedor L item 3"}, {"FORNECEDORLITEM4","Fornecedor L item 4"}, {"FORNECEDORUITEM5","Fornecedor U item 5"},
+    {"FORNECEDORVITEM6","Fornecedor V item 6"}, {"FORNECEDORLITEM7","Fornecedor L item 7"}, {"FORNECEDORLITEM8","Fornecedor L item 8"}, {"FORNECEDORLITEM9","Fornecedor L item 9"}, {"FORNECEDORLITEM10","Fornecedor L item 10"},
+    {"FORNECEDORWITEM11","Fornecedor W item 11"}, {"CONCRETO","Concreto"}, {"FORNECEDORJITEM13","Fornecedor J item 13"}, {"FORNECEDORWITEM14","Fornecedor W item 14"}, {"FORNECEDORLITEM15","Fornecedor L item 15"},
+    {"FORNECEDORTITEM16","Fornecedor T item 16"}, {"FORNECEDORLITEM17","Fornecedor L item 17"}, {"FORNECEDORXITEM18","Fornecedor X item 18"}, {"FORNECEDORLITEM19","Fornecedor L item 19"}, {"FORNECEDORUITEM20","Fornecedor U item 20"},
+    {"FORNECEDORCITEM21","Fornecedor C item 21"}, {"FORNECEDORGITEM22","Fornecedor G item 22"}, {"FORNECEDORYITEM23","Fornecedor Y item 23"}, {"FORNECEDORZITEM24","Fornecedor Z item 24"}, {"FORNECEDORADITEM25","Fornecedor AD item 25"},
+    {"FORNECEDORLITEM26","Fornecedor L item 26"}, {"FORNECEDORLITEM27","Fornecedor L item 27"}, {"FORNECEDORLITEM28","Fornecedor L item 28"}, {"FORNECEDORAAITEM29","Fornecedor AA item 29"}, {"FORNECEDORTITEM30","Fornecedor T item 30"},
+    {"FORNECEDORADITEM31","Fornecedor AD item 31"}, {"FORNECEDORLITEM32","Fornecedor L item 32"}, {"FORNECEDORLITEM33","Fornecedor L item 33"}, {"FORNECEDORABITEM34","Fornecedor AB item 34"}, {"FORNECEDORXITEM35","Fornecedor X item 35"},
+    {"FORNECEDORXITEM36","Fornecedor X item 36"}, {"FORNECEDORACITEM37","Fornecedor AC item 37"}
+})
+
+// Tabela calculada BI_Historia
+SELECTCOLUMNS(
+    FILTER('tbVazamentos', NOT ISBLANK('tbVazamentos'[Dt_Ocorrencia]) && 'tbVazamentos'[Cd_Forno] > 0),
+    "Id", 'tbVazamentos'[Id],
+    "Forno", 'tbVazamentos'[Cd_Forno] + 0,
+    "Data", CONVERT(INT('tbVazamentos'[Dt_Ocorrencia]), DATETIME),
+    "O que foi", TRIM('tbVazamentos'[Ds_Ocorrencia]),
+    "Vida", INT('tbVazamentos'[Qt_Vida]),
+    // ponto exato quando tem, senão o lado
+    "Onde", VAR L1 = SUBSTITUTE('tbVazamentos'[Cd_Lado], " ", "")
+            VAR L2 = IF(RIGHT(L1, 1) = ";", LEFT(L1, MAX(LEN(L1) - 1, 0)), L1)
+            VAR N1 = LEN(L2) - LEN(SUBSTITUTE(L2, ";", ""))
+            RETURN SWITCH(TRUE(), LEN(L2) = 0, "–", N1 > 0, SUBSTITUTE(SUBSTITUTE(L2, ";", " e ", MAX(N1, 1)), ";", ", "),
+                'tbVazamentos'[Cd_Lado] = "Cab. A", "Cabeceira A", 'tbVazamentos'[Cd_Lado] = "Cab. B", "Cabeceira B",
+                LEFT(L2, 7) = "Lateral", SUBSTITUTE(SUBSTITUTE('tbVazamentos'[Cd_Lado], "Interna", "interna"), "Externa", "externa"), L2),
+    "Motivo", IF(LEN(TRIM('tbVazamentos'[Ds_Motivo_Vazamento])) > 0, TRIM('tbVazamentos'[Ds_Motivo_Vazamento]), "–"),
+    // desenho com o ícone e o nome, pra lista ficar igual às outras telas
+    "Selo", VAR OC = TRIM('tbVazamentos'[Ds_Ocorrencia]) RETURN SWITCH(OC, "Vazou", "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 240' width='160' height='24' font-family='Segoe UI,Selawik,Arial,sans-serif'>" & "<path transform='translate(60 40) scale(11.429)' d='M0 0C3.2 3.9 5 6.4 5 9a5 5 0 0 1-10 0C-5 6.4-3.2 3.9 0 0z' fill='%23D2541B'/><text x='200' y='170' font-size='125' fill='%23A63C0C' font-weight='600'>Vazou</text>" & "</svg>",
+        "Infiltrou", "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 240' width='160' height='24' font-family='Segoe UI,Selawik,Arial,sans-serif'>" & "<path transform='translate(60 40) scale(11.429)' d='M0 0C3.2 3.9 5 6.4 5 9a5 5 0 0 1-10 0C-5 6.4-3.2 3.9 0 0z' fill='%23E0A03A'/><text x='200' y='170' font-size='125' fill='%2311163D' font-weight='600'>Infiltrou</text>" & "</svg>",
+        "Avermelhou", "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 240' width='160' height='24' font-family='Segoe UI,Selawik,Arial,sans-serif'>" & "<path transform='translate(60 60) scale(8.571)' d='M0 0C3.2 3.9 5 6.4 5 9a5 5 0 0 1-10 0C-5 6.4-3.2 3.9 0 0z' fill='%23F0B08A'/><text x='200' y='170' font-size='125' fill='%2311163D' font-weight='600'>Avermelhou</text>" & "</svg>",
+        "Remendou", "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 240' width='160' height='24' font-family='Segoe UI,Selawik,Arial,sans-serif'>" & "<rect x='30' y='40' width='70' height='160' rx='15' fill='%233F63D6'/><text x='200' y='170' font-size='125' fill='%2311163D' font-weight='600'>Remendou</text>" & "</svg>",
+        "Raspou", "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 240' width='160' height='24' font-family='Segoe UI,Selawik,Arial,sans-serif'>" & "<rect x='30' y='60' width='70' height='120' rx='15' fill='%237C99E8'/><text x='200' y='170' font-size='125' fill='%2311163D' font-weight='600'>Raspou</text>" & "</svg>",
+        "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 240' width='160' height='24' font-family='Segoe UI,Selawik,Arial,sans-serif'>" & "<circle cx='60' cy='120' r='55' fill='none' stroke='%231A7A43' stroke-width='30'/><text x='200' y='170' font-size='125' fill='%2311163D' font-weight='600'>" & (VAR tx0 = OC VAR tx1 = tx0 RETURN CONCATENATEX(GENERATESERIES(1, LEN(tx1) + 0), VAR ch1 = MID(tx1, [Value], 1) VAR un1 = UNICODE(ch1) RETURN IF(un1 > 126 || un1 IN {35, 37, 38, 39, 60, 62}, "&%23" & un1 & ";", ch1), "", [Value])) & "</text>" & "</svg>")
+)
+
+// Tabela calculada BI_Escolhe_Forno
+UNION(
+    ROW("Escolha", "Trocar forno", "Ordem", 0, "Forno", IF(FALSE(), 0)),
+    SELECTCOLUMNS('BI_Fornos', "Escolha", "Forno " & 'BI_Fornos'[Forno], "Ordem", 'BI_Fornos'[Forno], "Forno", 'BI_Fornos'[Forno])
+)
+
+// Tabela calculada BI_Posicao_Cuba
+UNION(
+    SELECTCOLUMNS('BI_Baia_Agora', "Posicao", "Baia " & 'BI_Baia_Agora'[Baia], "Lista", "Baia", "Numero", 'BI_Baia_Agora'[Ordem]),
+    SELECTCOLUMNS(GENERATESERIES(1, 24), "Posicao", "Caminho " & [Value], "Lista", "Caminho", "Numero", [Value]),
+    SELECTCOLUMNS(GENERATESERIES(1, 9), "Posicao", "Fora da faixa " & [Value], "Lista", "Fora da faixa", "Numero", [Value])
+)
+
+// Tabela calculada BI_Escolhe_Cuba
+VAR R = SELECTCOLUMNS(FILTER('BI_Reforma', LEN('BI_Reforma'[Tag_Bacia]) > 0), "I", 'BI_Reforma'[Id_Reforma], "T", 'BI_Reforma'[Tag_Bacia] & "")
+RETURN UNION(
+    ROW("Escolha", "Trocar cuba", "Ordem", 0, "Id_Reforma", IF(FALSE(), 0)),
+    SELECTCOLUMNS(R, "Escolha", "Cuba " & [T] & (VAR T1 = [T] VAR I1 = [I] RETURN IF(NOT ISEMPTY(FILTER(R, [T] = T1 && [I] > I1)), " · registro " & I1, "")), "Ordem", INT(IFERROR(VALUE([T]), 9000)) * 1000 + 999 - [I], "Id_Reforma", [I])
+)

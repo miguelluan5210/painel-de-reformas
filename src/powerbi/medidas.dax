@@ -1151,6 +1151,298 @@ RETURN
 AN Legenda janela 12m =
 [AN Janela 12m] & " · comparado com os 12 meses anteriores"
 
+PN Hoje =
+INT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0))
+
+PN Atualizado em =
+VAR Q = CONVERT(MAX('BI_Atualizacao'[Atualizado_Em_UTC]) - TIME(3,0,0), DATETIME)
+RETURN FORMAT(Q, "dd/MM") & " &%23224;s " & FORMAT(Q, "HH:mm")
+
+PN Limite =
+MAXX(FILTER(ALL('BI_Parametros'), 'BI_Parametros'[Parametro] = "Limite da fila"), 'BI_Parametros'[Valor])
+
+PN Fornos =
+COUNTROWS('BI_Fornos') + 0
+
+PN Parados =
+CALCULATE(COUNTROWS('BI_Fornos'), 'BI_Fornos'[Parado] = 1) + 0
+
+PN Parados sem registro =
+CALCULATE(COUNTROWS('BI_Fornos'), 'BI_Fornos'[Situacao] = "Sem registro") + 0
+
+PN Parados prontos =
+CALCULATE(COUNTROWS('BI_Fornos'), 'BI_Fornos'[Situacao] = "Pronto") + 0
+
+PN Parados validar =
+CALCULATE(COUNTROWS('BI_Fornos'), 'BI_Fornos'[Situacao] = "Validar") + 0
+
+PN Reformas 12m =
+CALCULATE(COUNTROWS('BI_Intervencoes'), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Meses'[Janela] = "12 meses fechados") + 0
+
+PN Reformas antes =
+CALCULATE(COUNTROWS('BI_Intervencoes'), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Meses'[Janela] = "Ano antes") + 0
+
+PN Vazamentos 12m =
+CALCULATE(COUNTROWS('BI_Ocorrencias'), 'BI_Ocorrencias'[Tipo] = "Vazou", 'BI_Meses'[Janela] = "12 meses fechados") + 0
+
+PN Vazamentos antes =
+CALCULATE(COUNTROWS('BI_Ocorrencias'), 'BI_Ocorrencias'[Tipo] = "Vazou", 'BI_Meses'[Janela] = "Ano antes") + 0
+
+PN Infiltrações 12m =
+CALCULATE(COUNTROWS('BI_Ocorrencias'), 'BI_Ocorrencias'[Tipo] = "Infiltrou", 'BI_Meses'[Janela] = "12 meses fechados") + 0
+
+PN Infiltrações antes =
+CALCULATE(COUNTROWS('BI_Ocorrencias'), 'BI_Ocorrencias'[Tipo] = "Infiltrou", 'BI_Meses'[Janela] = "Ano antes") + 0
+
+PN Emergencial 12m =
+CALCULATE(AVERAGE('BI_Intervencoes'[Emergencial]), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Meses'[Janela] = "12 meses fechados")
+
+PN Emergencial antes =
+CALCULATE(AVERAGE('BI_Intervencoes'[Emergencial]), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Meses'[Janela] = "Ano antes")
+
+PN Dias parado 12m =
+CALCULATE(AVERAGE('BI_Intervencoes'[Dias_Parado]), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Meses'[Janela] = "12 meses fechados")
+
+PN Dias parado antes =
+CALCULATE(AVERAGE('BI_Intervencoes'[Dias_Parado]), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Meses'[Janela] = "Ano antes")
+
+PN Vida desligar 12m =
+// pela data em q desligou, igual o BI antigo
+VAR H = CONVERT([PN Hoje], DATETIME)
+VAR De = DATE(YEAR(H) - 1, MONTH(H), 1)
+VAR Ate = DATE(YEAR(H) - 0, MONTH(H), 1)
+RETURN CALCULATE(AVERAGE('BI_Intervencoes'[Vida]), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Intervencoes'[Desligou] >= De, 'BI_Intervencoes'[Desligou] < Ate)
+
+PN Vida desligar antes =
+// pela data em q desligou, igual o BI antigo
+VAR H = CONVERT([PN Hoje], DATETIME)
+VAR De = DATE(YEAR(H) - 2, MONTH(H), 1)
+VAR Ate = DATE(YEAR(H) - 1, MONTH(H), 1)
+RETURN CALCULATE(AVERAGE('BI_Intervencoes'[Vida]), 'BI_Intervencoes'[Tipo] = "Reforma", 'BI_Intervencoes'[Desligou] >= De, 'BI_Intervencoes'[Desligou] < Ate)
+
+PN Toneladas =
+SUM('BI_Parados_Dia'[Toneladas]) + 0
+
+PN Producao =
+CALCULATE(SUM('tbStatusFornos'[Producao]), 'tbStatusFornos'[Ligado] = 1) / 1000
+
+PN Fila =
+CALCULATE(SUM('BI_Fila_Mes'[Fila]), 'BI_Meses'[Ordem] = 0) + 0
+
+PN Fila ano antes =
+VAR R = [PN Hoje] - 365
+VAR L = [PN Limite]
+RETURN COUNTROWS(FILTER('BI_Partidas', R - INT('BI_Partidas'[Data]) > L && (ISBLANK('BI_Partidas'[Proxima]) || INT('BI_Partidas'[Proxima]) > R))) + 0
+
+PN Entram 12m =
+CALCULATE(SUM('BI_Fila_Mes'[Entram]), 'BI_Meses'[Ordem] >= 0) + 0
+
+PN Ritmo hoje =
+[PN Reformas 12m] / 12
+
+PN Parte da fila =
+// de cada partida do último ano, quantas foram de forno q tava na fila. Vale pra todas as salas juntas
+VAR R = [PN Hoje] - 365
+VAR L = [PN Limite]
+VAR P = CALCULATETABLE('BI_Partidas', REMOVEFILTERS('BI_Salas'), REMOVEFILTERS('BI_Filtro_Sala'), 'BI_Partidas'[Data] > R)
+RETURN DIVIDE(COUNTROWS(FILTER(P, 'BI_Partidas'[Vida_Anterior] > L)), COUNTROWS(P), 0)
+
+PN Cruza =
+// dos fornos q iam entrar na fila no último ano, quantos entraram mesmo (os outros foram reformados antes)
+VAR H = [PN Hoje]
+VAR R = H - 365
+VAR L = [PN Limite]
+VAR P = CALCULATETABLE('BI_Partidas', REMOVEFILTERS('BI_Salas'), REMOVEFILTERS('BI_Filtro_Sala'))
+VAR Em = FILTER(P, INT('BI_Partidas'[Data]) <= R && (ISBLANK('BI_Partidas'[Proxima]) || INT('BI_Partidas'[Proxima]) > R))
+VAR Iam = COUNTROWS(FILTER(Em, R - INT('BI_Partidas'[Data]) <= L && R - INT('BI_Partidas'[Data]) + 365 > L))
+VAR F0 = COUNTROWS(FILTER(Em, R - INT('BI_Partidas'[Data]) > L))
+VAR F1 = COUNTROWS(FILTER(P, H - INT('BI_Partidas'[Data]) > L && ISBLANK('BI_Partidas'[Proxima])))
+VAR Sai = COUNTROWS(FILTER(P, INT('BI_Partidas'[Data]) > R && 'BI_Partidas'[Vida_Anterior] > L))
+RETURN MIN(DIVIDE(F1 - F0 + Sai, Iam, 1), 1)
+
+PN Resto do mes =
+// parte do mês atual q ainda falta
+VAR H = CONVERT([PN Hoje], DATETIME)
+VAR U = DAY(EOMONTH(H, 0))
+RETURN DIVIDE(U - DAY(H), U, 0)
+
+PN Projecao hoje =
+// fila se o ritmo de reforma continuar igual o dos últimos 12 meses
+VAR N = MAX('BI_Meses'[Ordem])
+VAR F0 = CALCULATE([PN Fila], REMOVEFILTERS('BI_Meses'))
+VAR E = CALCULATE(SUM('BI_Fila_Mes'[Entram]), REMOVEFILTERS('BI_Meses'), 'BI_Meses'[Ordem] >= 0, 'BI_Meses'[Ordem] <= N)
+VAR S = CALCULATE([PN Ritmo hoje], REMOVEFILTERS('BI_Meses'))
+RETURN IF(N >= 0, MAX(F0 + E * [PN Cruza] - S * [PN Parte da fila] * (N + [PN Resto do mes]), 0))
+
+PN Ritmo escolhido =
+SELECTEDVALUE('BI_Ritmo'[Ritmo], 12)
+
+PN Projecao escolhida =
+// fila se fizer o tanto de reformas escolhido no botão. Com uma sala escolhida, ela acelera na mesma proporção
+VAR N = MAX('BI_Meses'[Ordem])
+VAR F0 = CALCULATE([PN Fila], REMOVEFILTERS('BI_Meses'))
+VAR E = CALCULATE(SUM('BI_Fila_Mes'[Entram]), REMOVEFILTERS('BI_Meses'), 'BI_Meses'[Ordem] >= 0, 'BI_Meses'[Ordem] <= N)
+VAR S = VAR Rt = [PN Ritmo escolhido]
+    VAR Todas = CALCULATE([PN Ritmo hoje], REMOVEFILTERS('BI_Meses'), REMOVEFILTERS('BI_Salas'), REMOVEFILTERS('BI_Filtro_Sala'))
+    VAR Daqui = CALCULATE([PN Ritmo hoje], REMOVEFILTERS('BI_Meses'))
+    RETURN IF(Rt = ROUND(Todas, 0), Daqui, Rt * DIVIDE(Daqui, Todas, 1))
+RETURN IF(N >= 0, MAX(F0 + E * [PN Cruza] - S * [PN Parte da fila] * (N + [PN Resto do mes]), 0))
+
+PN Ritmo que segura =
+// menor número de reformas por mês q não deixa a fila crescer em 12 meses
+VAR F = [PN Fila]
+RETURN MINX(FILTER(ALL('BI_Ritmo'), CALCULATE([PN Projecao escolhida], 'BI_Meses'[Ordem] = 12) <= F), 'BI_Ritmo'[Ritmo])
+
+PN Rotulo final =
+CALCULATE(MAX('BI_Meses'[Rotulo]), 'BI_Meses'[Ordem] = 12)
+
+PN Dia tbStatusFornos =
+INT(MAX('tbStatusFornos'[Dt]))
+
+PN Sala escolhida =
+SELECTEDVALUE('BI_Filtro_Sala'[Opcao], "Todas")
+
+PN Linha Parados =
+// forno q tá na linha clicada da lista Parados
+VAR NU = SELECTEDVALUE('BI_Posicao'[Numero])
+VAR L = [PN Limite]
+VAR B = SELECTCOLUMNS(FILTER('BI_Fornos', 'BI_Fornos'[Parado] = 1), "f", 'BI_Fornos'[Forno], "s", 'BI_Fornos'[Sala], "d", 'BI_Fornos'[Dias_Parado], "v", 'BI_Fornos'[Vida], "k", 'BI_Fornos'[Situacao], "a", 'BI_Fornos'[Parado_Titulo], "b", 'BI_Fornos'[Parado_Detalhe])
+VAR NP = COUNTROWS(B) + 0
+// quem tá parado há mais tempo vem primeiro
+VAR Tb = FILTER(ADDCOLUMNS(B, "r", VAR d1 = [d] VAR f1 = [f] RETURN 1 + COUNTROWS(FILTER(B, [d] > d1 || ([d] = d1 && [f] < f1)))), [r] <= 13)
+RETURN MAXX(FILTER(Tb, [r] = NU), [f])
+
+PN Linha Fila =
+// forno q tá na linha clicada da lista Fila
+VAR NU = SELECTEDVALUE('BI_Posicao'[Numero])
+VAR L = [PN Limite]
+VAR B = SELECTCOLUMNS(FILTER('BI_Fornos', 'BI_Fornos'[Vida] > L && 'BI_Fornos'[Parado] = 0), "f", 'BI_Fornos'[Forno], "s", 'BI_Fornos'[Sala], "v", 'BI_Fornos'[Vida], "a", 'BI_Fornos'[Vazou_12m], "c", 'BI_Fornos'[Vazou_Vida], "u", 'BI_Fornos'[Ultimo_Vazamento])
+// ordem: quem mais vazou em 1 ano, depois quem mais vazou na campanha, depois o mais velho
+VAR Tb = FILTER(ADDCOLUMNS(B, "r", VAR a1 = [a] VAR c1 = [c] VAR v1 = [v] VAR f1 = [f] RETURN 1 + COUNTROWS(FILTER(B, [a] > a1 || ([a] = a1 && ([c] > c1 || ([c] = c1 && ([v] > v1 || ([v] = v1 && [f] < f1)))))))), [r] <= 7)
+RETURN MAXX(FILTER(Tb, [r] = NU), [f])
+
+PN Linha Mais vazou =
+// forno q tá na linha clicada da lista Mais vazou
+VAR NU = SELECTEDVALUE('BI_Posicao'[Numero])
+// os 7 q mais vazaram em 12 meses fechados. Empate: quem vazou por último vem antes
+VAR O1 = SELECTCOLUMNS(GROUPBY(CALCULATETABLE('BI_Ocorrencias', 'BI_Ocorrencias'[Tipo] = "Vazou", 'BI_Meses'[Janela] = "12 meses fechados"), 'BI_Ocorrencias'[Forno], "q", SUMX(CURRENTGROUP(), 1), "w", MAXX(CURRENTGROUP(), 'BI_Ocorrencias'[Data])), "f", 'BI_Ocorrencias'[Forno], "n", [q], "u", [w])
+VAR LV = FILTER(ADDCOLUMNS(O1, "r", VAR n1 = [n] VAR u1 = [u] VAR f1 = [f] RETURN 1 + COUNTROWS(FILTER(O1, [n] > n1 || ([n] = n1 && ([u] > u1 || ([u] = u1 && [f] < f1)))))), [r] <= 7)
+RETURN MAXX(FILTER(LV, [r] = NU), [f])
+
+PN Linha Sem remendo =
+// forno q tá na linha clicada da lista Sem remendo
+VAR NU = SELECTEDVALUE('BI_Posicao'[Numero])
+// vazou, tá ligado e ninguém lançou o remendo. O mais novo vem antes
+VAR O2 = SELECTCOLUMNS(FILTER('BI_Fornos', 'BI_Fornos'[Sem_Remendo] = 1), "f", 'BI_Fornos'[Forno], "u", 'BI_Fornos'[Ultimo_Vazamento])
+VAR LS = FILTER(ADDCOLUMNS(O2, "r", VAR u1 = [u] VAR f1 = [f] RETURN 1 + COUNTROWS(FILTER(O2, [u] > u1 || ([u] = u1 && [f] < f1)))), [r] <= 6)
+RETURN MAXX(FILTER(LS, [r] = NU), [f])
+
+PN Linha Ferro =
+// forno q tá na linha clicada da lista Ferro
+VAR NU = SELECTEDVALUE('BI_Posicao'[Numero])
+VAR LF = MAXX(FILTER(ALL('BI_Parametros'), 'BI_Parametros'[Parametro] = "Ferro alto"), 'BI_Parametros'[Valor])
+VAR P = SELECTCOLUMNS(FILTER('BI_Fornos', NOT ISBLANK('BI_Fornos'[Ferro])), "n", 'BI_Fornos'[Forno], "s", 'BI_Fornos'[Sala], "v", 'BI_Fornos'[Vida], "f", 'BI_Fornos'[Ferro], "b", 'BI_Fornos'[Ferro_Antes], "x", 'BI_Fornos'[Ferro_Vezes], "a", 'BI_Fornos'[Ferro_Alto])
+VAR NF = COUNTROWS(FILTER(P, [a] = 1)) + 0
+// do pior pro menos ruim, contando quantas vezes tá acima da média da sala
+VAR LA = FILTER(P, [a] = 1)
+VAR RK = ADDCOLUMNS(LA, "r", VAR x1 = [x] VAR n1 = [n] RETURN 1 + COUNTROWS(FILTER(LA, [x] > x1 || ([x] = x1 && [n] < n1))))
+RETURN MAXX(FILTER(RK, [r] = NU), [n])
+
+PN Forno da ficha =
+// 1º o forno q veio da linha de Registros, depois o escolhido no botão, a linha clicada em outra tela, e sem nada disso o parado há mais tempo
+VAR DR = IF(ISFILTERED('BI_Fornos'[Forno]), SELECTEDVALUE('BI_Fornos'[Forno]))
+VAR E = SELECTEDVALUE('BI_Escolhe_Forno'[Forno])
+VAR C = SWITCH(SELECTEDVALUE('BI_Posicao'[Lista]), "Parados", [PN Linha Parados], "Fila", [PN Linha Fila], "Mais vazou", [PN Linha Mais vazou], "Sem remendo", [PN Linha Sem remendo], "Ferro", [PN Linha Ferro])
+VAR P = TOPN(1, FILTER(ALL('BI_Fornos'), 'BI_Fornos'[Parado] = 1 && 'BI_Fornos'[Dias_Parado] < 365), 'BI_Fornos'[Dias_Parado], DESC, 'BI_Fornos'[Forno], ASC)
+VAR V = TOPN(1, ALL('BI_Fornos'), 'BI_Fornos'[Vida], DESC, 'BI_Fornos'[Forno], ASC)
+RETURN COALESCE(DR, E, C, MAXX(P, 'BI_Fornos'[Forno]), MAXX(V, 'BI_Fornos'[Forno]))
+
+PN Historia do forno =
+// filtro da tabela Tudo o que aconteceu: só as linhas do forno da ficha
+VAR F = [PN Forno da ficha]
+RETURN CALCULATE(COUNTROWS('BI_Historia'), KEEPFILTERS('BI_Historia'[Forno] = F))
+
+PN Linha Caminho =
+// cuba da linha clicada em Movimentações
+VAR NU = SELECTEDVALUE('BI_Posicao_Cuba'[Numero])
+// cubas que já saíram da baia, a mais nova primeiro. O botão tira quem ainda não foi pro forno, ou só deixa quem tá aquecendo
+VAR FM = SELECTEDVALUE('BI_Filtro_Mov'[Filtro], "Todas")
+VAR K0 = SELECTCOLUMNS(FILTER('BI_Cubas', SWITCH(FM, "Foi para o aquecimento", ISBLANK('BI_Cubas'[Carregou]), "Foi para o forno", NOT ISBLANK('BI_Cubas'[Carregou]), TRUE())), "i", 'BI_Cubas'[Id_Reforma], "t", 'BI_Cubas'[Cuba], "b", 'BI_Cubas'[Baia], "a", 'BI_Cubas'[Aquecimento], "f", 'BI_Cubas'[Forno], "c", INT('BI_Cubas'[Chegou]), "s", INT('BI_Cubas'[Saiu]), "g", IF(NOT ISBLANK('BI_Cubas'[Carregou]), INT('BI_Cubas'[Carregou])), "o", 'BI_Cubas'[Ordem])
+VAR K = FILTER(ADDCOLUMNS(K0, "r", VAR o1 = [o] RETURN 1 + COUNTROWS(FILTER(K0, [o] < o1))), [r] <= 24)
+RETURN MAXX(FILTER(K, [r] = NU), [i])
+
+PN Linha Fora da faixa =
+// cuba da linha clicada em Medições fora da faixa
+VAR NU = SELECTEDVALUE('BI_Posicao_Cuba'[Numero])
+VAR F0 = SELECTCOLUMNS(FILTER('BI_Medicoes', 'BI_Medicoes'[Situacao] IN {"Na faixa", "Fora da faixa"}), "i", 'BI_Medicoes'[Id_Reforma], "e", 'BI_Medicoes'[Etapa], "p", 'BI_Medicoes'[Ponto], "x", IF('BI_Medicoes'[Situacao] = "Fora da faixa", 1, 0), "m", 'BI_Medicoes'[Medicao], "a", 'BI_Medicoes'[Limite_Inferior], "z", 'BI_Medicoes'[Limite_Superior], "d", ABS('BI_Medicoes'[Desvio]))
+VAR NN = COUNTROWS(F0) + 0
+VAR FF = COUNTROWS(FILTER(F0, [x] = 1)) + 0
+// cuba e etapa com algum ponto fora, da q tem mais pontos pra q tem menos
+VAR G0 = GROUPBY(FILTER(F0, [x] = 1), [i], [e], "n", SUMX(CURRENTGROUP(), 1), "mi", MINX(CURRENTGROUP(), [m]), "ma", MAXX(CURRENTGROUP(), [m]), "a", MINX(CURRENTGROUP(), [a]), "z", MAXX(CURRENTGROUP(), [z]), "d", MAXX(CURRENTGROUP(), [d]))
+VAR GF = FILTER(ADDCOLUMNS(G0, "r", VAR n1 = [n] VAR d1 = [d] VAR i1 = [i] VAR e1 = [e] RETURN 1 + COUNTROWS(FILTER(G0, [n] > n1 || ([n] = n1 && ([d] > d1 || ([d] = d1 && ([i] < i1 || ([i] = i1 && ([e] < e1)))))))),
+    "t", VAR i1 = [i] RETURN MAXX(FILTER('BI_Reforma', 'BI_Reforma'[Id_Reforma] = i1), 'BI_Reforma'[Tag_Bacia]) & ""), [r] <= 9)
+RETURN MAXX(FILTER(GF, [r] = NU), [i])
+
+PN Cuba da ficha =
+// 1º o q foi escolhido no botão, depois a baia ou linha clicada, e sem nada disso a cuba há mais tempo na baia
+VAR E = SELECTEDVALUE('BI_Escolhe_Cuba'[Id_Reforma])
+VAR NU = SELECTEDVALUE('BI_Posicao_Cuba'[Numero])
+VAR BA = MAXX(FILTER(ALL('BI_Baia_Agora'), 'BI_Baia_Agora'[Ordem] = NU), 'BI_Baia_Agora'[Baia])
+// baia vazia: mostro a última cuba q passou por ela
+VAR UB = MAXX(TOPN(1, FILTER('BI_Cubas', 'BI_Cubas'[Baia] = BA || 'BI_Cubas'[Aquecimento] = BA), 'BI_Cubas'[Saiu], DESC, 'BI_Cubas'[Id_Reforma], DESC), 'BI_Cubas'[Id_Reforma])
+VAR C = SWITCH(SELECTEDVALUE('BI_Posicao_Cuba'[Lista]), "Baia", COALESCE(MAXX(FILTER(ALL('BI_Baia_Agora'), 'BI_Baia_Agora'[Ordem] = NU), 'BI_Baia_Agora'[Id_Reforma]), UB), "Caminho", [PN Linha Caminho], "Fora da faixa", [PN Linha Fora da faixa])
+VAR P = TOPN(1, FILTER(ALL('BI_Baia_Agora'), 'BI_Baia_Agora'[Tipo] = "Revestimento" && NOT ISBLANK('BI_Baia_Agora'[Dias])), 'BI_Baia_Agora'[Dias], DESC, 'BI_Baia_Agora'[Ordem], ASC)
+RETURN COALESCE(E, C, MAXX(P, 'BI_Baia_Agora'[Id_Reforma]), MAX('BI_Reforma'[Id_Reforma]))
+
+PN Reg Partiu =
+CALCULATE(MAX('BI_Intervencoes'[Partiu]), TREATAS(DISTINCT('tbReforma'[Id]), 'BI_Intervencoes'[Id]), 'BI_Intervencoes'[Tipo] = "Reforma")
+
+PN Reg Ate liberar =
+CALCULATE(MAX('BI_Intervencoes'[Dias_Liberar]), TREATAS(DISTINCT('tbReforma'[Id]), 'BI_Intervencoes'[Id]), 'BI_Intervencoes'[Tipo] = "Reforma")
+
+PN Reg Ate partir =
+CALCULATE(MAX('BI_Intervencoes'[Dias_Partir]), TREATAS(DISTINCT('tbReforma'[Id]), 'BI_Intervencoes'[Id]), 'BI_Intervencoes'[Tipo] = "Reforma")
+
+PN Reg Dias parado =
+CALCULATE(MAX('BI_Intervencoes'[Dias_Parado]), TREATAS(DISTINCT('tbReforma'[Id]), 'BI_Intervencoes'[Id]), 'BI_Intervencoes'[Tipo] = "Reforma")
+
+PN Cor Vazou =
+// cinza = aconteceu antes da partida atual
+IF(NOT ISEMPTY('BI_Fornos'), IF(MAX('BI_Fornos'[Vazou]) < MAX('BI_Fornos'[Partiu]), "#5F6680", "#11163D"))
+
+PN Cor Remendou =
+// cinza = aconteceu antes da partida atual
+IF(NOT ISEMPTY('BI_Fornos'), IF(MAX('BI_Fornos'[Remendou]) < MAX('BI_Fornos'[Partiu]), "#5F6680", "#11163D"))
+
+PN Cor Infiltrou =
+// cinza = aconteceu antes da partida atual
+IF(NOT ISEMPTY('BI_Fornos'), IF(MAX('BI_Fornos'[Infiltrou]) < MAX('BI_Fornos'[Partiu]), "#5F6680", "#11163D"))
+
+PN Cor Anel monolítico =
+// cinza = aconteceu antes da partida atual
+IF(NOT ISEMPTY('BI_Fornos'), IF(MAX('BI_Fornos'[Anel monolítico]) < MAX('BI_Fornos'[Partiu]), "#5F6680", "#11163D"))
+
+PN Cor situacao =
+IF(NOT ISEMPTY('BI_Fornos'), SWITCH(SELECTEDVALUE('BI_Fornos'[Situação]), "não vazou", "#1A7A43", "vazou, sem remendo", "#A63C0C", "#11163D"))
+
+PN Cor agora =
+IF(NOT ISEMPTY('BI_Fornos'), IF(SELECTEDVALUE('BI_Fornos'[Agora]) = "parado", "#1D2433", "#5F6680"))
+
+PN Cor vida =
+VAR V = MAX('BI_Fornos'[Vida]) RETURN IF(NOT ISBLANK(V), IF(V > [PN Limite], "#A63C0C", "#000064"))
+
+PN Cor dias =
+IF(NOT ISEMPTY('tbReforma'), IF([PN Reg Dias parado] >= 40, "#A63C0C", "#000064"))
+
+PN Cor status =
+IF(NOT ISEMPTY('tbReforma'), SWITCH(TRIM(SELECTEDVALUE('tbReforma'[Status])), "Concluido", "#1A7A43", "App Valida", "#9A5B00", "#5F6680"))
+
+PN Cor tipo =
+IF(NOT ISEMPTY('tbReforma'), IF(SELECTEDVALUE('tbReforma'[Tipo]) = "Emergencial", "#A63C0C", "#11163D"))
+
+PN Cor avaliacao =
+IF(NOT ISEMPTY('BI_Historico'), IF(CONTAINSSTRING(SELECTEDVALUE('BI_Historico'[Avaliação]), "Fora"), "#A63C0C", "#11163D"))
+
 // ===== Tabela: BI_Historico =====
 
 Tem dados no histórico =
